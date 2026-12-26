@@ -12,12 +12,15 @@ import { NotesField } from "@/components/algs/notes-field";
 import { StatusToggle } from "@/components/algs/status-toggle";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { HandsToggle, OneHandTag } from "@/components/hands-toggle";
+import { oneHandedOn, useOneHanded } from "@/lib/hands";
+import { suitsOneHand } from "@/lib/one-handed";
 import { fitAlg, isValidNotation } from "@/lib/cases";
 import { isLastSlotSet } from "@/lib/cfop-sets";
 import { countUnit, moveCount, type Notation } from "@/lib/notation";
 import { SLOT_INFO, slotPhrase } from "@/lib/f2l-slot";
 import { addCustom, algsFor, entryFor, mainFor, removeCustom, setMain, STATUS_LABELS, useProgress, type Progress } from "@/lib/progress";
-import { EXAMPLE_ALG, HOLD, notationOf, PUZZLE_NAMES, SET_INFO, setLabel } from "@/lib/puzzles";
+import { CUBE_SIZE, EXAMPLE_ALG, HOLD, isBlindPuzzle, notationOf, PUZZLE_NAMES, SET_INFO, setLabel } from "@/lib/puzzles";
 import { libraryReturnUrl } from "@/lib/library-return";
 import { makeSetup } from "@/lib/setup";
 import { cn } from "@/lib/utils";
@@ -26,8 +29,12 @@ export function CaseView({ id }: { id: string }) {
   const alg = ALGS_BY_ID.get(id)!;
   const progress = useProgress();
   const entry = entryFor(progress, id);
-  const main = mainFor(alg, progress);
-  const algs = algsFor(alg, progress);
+  const oh = useOneHanded(alg.puzzle);
+  const main = mainFor(alg, progress, oh);
+  const every = algsFor(alg, progress);
+  const [onlyOh, setOnlyOh] = useState(false);
+  const anyOh = alg.puzzle === "3x3" && every.some(suitsOneHand);
+  const algs = onlyOh && anyOh ? every.filter((a) => suitsOneHand(a) || a === main) : every;
   const custom = new Set(entry.custom ?? []);
 
   // F2L steps through the cases of the same slot.
@@ -106,9 +113,12 @@ export function CaseView({ id }: { id: string }) {
           </header>
 
           <section aria-labelledby="main-label">
-            <h2 id="main-label" className="mb-2 text-sm font-semibold text-muted-foreground">
-              Your algorithm
-            </h2>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 id="main-label" className="text-sm font-semibold text-muted-foreground">
+                {oh ? "Your one-handed algorithm" : "Your algorithm"}
+              </h2>
+              {alg.puzzle === "3x3" && <HandsToggle size="sm" />}
+            </div>
             <MoveSequence
               key={main}
               alg={main}
@@ -117,6 +127,18 @@ export function CaseView({ id }: { id: string }) {
               className="animate-in text-[clamp(1.4rem,3vw,2.2rem)] leading-tight font-bold duration-200 fade-in-0"
             />
           </section>
+
+          {alg.how && main === alg.algs[0] && (
+            <section aria-labelledby="how-label">
+              <h2 id="how-label" className="mb-1 text-sm font-semibold text-muted-foreground">
+                How it&apos;s built
+              </h2>
+              <p className="font-mono text-lg font-medium">{alg.how}</p>
+              <p className="mt-1 max-w-prose text-sm text-muted-foreground">{howHint(alg)}</p>
+            </section>
+          )}
+
+          {oh && !anyOh && <p className="-mt-6 text-sm text-muted-foreground">None of these suits one hand well, so this is your usual one.</p>}
 
           <section aria-labelledby="notes-label">
             <h2 id="notes-label" className="mb-2 text-sm font-semibold text-muted-foreground">
@@ -141,6 +163,12 @@ export function CaseView({ id }: { id: string }) {
           Pick the one you use. Drill shows it when you reveal the answer, and setups are built so they don&apos;t
           give it away.
         </p>
+        {anyOh && (
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <input type="checkbox" checked={onlyOh} onChange={(e) => setOnlyOh(e.target.checked)} className="size-4 accent-primary" />
+            Only ones that suit one hand
+          </label>
+        )}
 
         <div role="radiogroup" aria-labelledby="algs-label" className="flex flex-col">
           {algs.map((a) => (
@@ -151,8 +179,9 @@ export function CaseView({ id }: { id: string }) {
               isDefault={a === alg.algs[0]}
               fromFrontRight={!custom.has(a) && !alg.algs.includes(a)}
               isCustom={custom.has(a)}
+              suitsOh={alg.puzzle === "3x3" && suitsOneHand(a)}
               notation={notationOf(alg.set)}
-              onSelect={() => setMain(alg.id, a)}
+              onSelect={() => setMain(alg.id, a, oh)}
               onRemove={() => {
                 removeCustom(alg.id, a);
                 toast("Removed your algorithm", {
@@ -163,10 +192,18 @@ export function CaseView({ id }: { id: string }) {
           ))}
         </div>
 
-        <AddCustom alg={alg} existing={algs} />
+        <AddCustom alg={alg} existing={every} />
       </section>
     </div>
   );
+}
+
+/** How to read a case's `how` line. */
+function howHint(alg: Alg): string {
+  if (alg.set === "3bld-OP-corners") return "[S: Y] is do S, then the Y perm without its F at each end, then undo S.";
+  if (alg.set === "3bld-OP-edges") return "[S: T] is do S, then the T perm, then undo S.";
+  if (alg.how!.includes(",")) return "[A, B] is do A, do B, undo A, undo B. [S: …] is do S first and undo it at the end.";
+  return alg.how!.includes(":") ? "[S: X] is do S, then X, then undo S." : "This one is a single turn.";
 }
 
 /** One tab per slot, each with its own status square, like the progress board. */
@@ -246,6 +283,7 @@ function AlgOption({
   isDefault,
   isCustom,
   fromFrontRight,
+  suitsOh,
   notation,
   onSelect,
   onRemove,
@@ -255,6 +293,7 @@ function AlgOption({
   isDefault: boolean;
   isCustom: boolean;
   fromFrontRight?: boolean;
+  suitsOh?: boolean;
   notation: Notation;
   onSelect: () => void;
   onRemove: () => void;
@@ -279,6 +318,7 @@ function AlgOption({
         />
         <MoveSequence alg={alg} grouped notation={notation} className={cn("min-w-0 flex-1 text-[0.95rem] leading-snug", selected && "font-bold")} />
         <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground sm:flex-row sm:gap-3">
+          {suitsOh && <OneHandTag />}
           {isCustom && <span className="font-semibold text-foreground">Yours</span>}
           {fromFrontRight && <span className="font-semibold text-foreground">Yours, from FR</span>}
           {isDefault && !isCustom && <span>Default</span>}
@@ -303,6 +343,12 @@ const NOTATION_HINT: Record<Alg["puzzle"], string> = {
   "5x5": "Use moves like R U2, Rw or r (two layers), 3Rw, 2R (the second slice alone), M, x.",
   "6x6": "Use moves like R U2, Rw (two layers), 3Rw, 2R or 3R (one inner slice), x.",
   "7x7": "Use moves like R U2, Rw (two layers), 3Rw, 2R or 3R (one inner slice), M, x.",
+  pyraminx: "Use U, L, R, B and their primes.",
+  skewb: "Use the WCA's R, U, L, B and their primes. y turns the whole skewb.",
+  fto: "Use faces U, F, R, L, B, BR, BL, D and their primes.",
+  "3x3-bld": "Use moves like R U R' U2, M, r.",
+  "4x4-bld": "Use moves like R U2, Rw or r (two layers), 2R (the inner slice alone).",
+  "5x5-bld": "Use moves like R U2, Rw or r (two layers), 2R (the second slice alone), 3R (the middle).",
   megaminx: "Use faces U, F, R, L, BR, BL (and DR, DL, D, B …); R2 is two fifths clockwise and R2' two fifths back.",
   sq1: "Write turns of the top and bottom as (1,0) or 1,0, in twelfths, and the slice as /.",
 };
@@ -321,7 +367,7 @@ function AddCustom({ alg, existing }: { alg: Alg; existing: string[] }) {
     const fitted = fitAlg(alg, input);
     if (!fitted) {
       return setError(
-        `That doesn't solve ${alg.name}${isLastSlotSet(alg.set) || alg.slot ? ` into the ${slotPhrase(alg.slot ?? "FR")}` : ""}, ${alg.puzzle === "sq1" ? "or a slice turns while a corner blocks it" : `or it turns the whole ${alg.puzzle === "megaminx" ? "puzzle" : "cube"}`}. Try it on the practice setup above.`,
+        `That doesn't solve ${alg.name}${isLastSlotSet(alg.set) || alg.slot ? ` into the ${slotPhrase(alg.slot ?? "FR")}` : ""}, ${alg.puzzle === "sq1" ? "or a slice turns while a corner blocks it" : isBlindPuzzle(alg.puzzle) ? "or it moves something else too" : `or it turns the whole ${CUBE_SIZE[alg.puzzle] ? "cube" : "puzzle"}`}. Try it on the practice setup above.`,
       );
     }
     if (existing.includes(fitted)) return setError("That one is already in the list.");
@@ -330,7 +376,7 @@ function AddCustom({ alg, existing }: { alg: Alg; existing: string[] }) {
     setError(null);
     toast(fitted === input.replace(/\s+/g, " ") ? "Added your algorithm" : `Added as ${fitted}`, {
       description: fitted === input.replace(/\s+/g, " ") ? undefined : "Adjusted so it starts from the angle in the picture.",
-      action: { label: "Use it", onClick: () => setMain(alg.id, fitted) },
+      action: { label: "Use it", onClick: () => setMain(alg.id, fitted, oneHandedOn(alg.puzzle)) },
     });
   }
 
@@ -364,8 +410,8 @@ function AddCustom({ alg, existing }: { alg: Alg; existing: string[] }) {
         </p>
       ) : (
         <p id="custom-alg-hint" className="text-sm text-muted-foreground">
-          It&apos;s checked on a simulated {alg.puzzle === "megaminx" ? "megaminx" : alg.puzzle === "sq1" ? "Square-1" : "cube"} before it&apos;s added.{" "}
-          {alg.puzzle === "sq1" ? "A turn of the layers at the start is fine." : "A turn of the top at the start is fine."}
+          It&apos;s checked on a simulated {CUBE_SIZE[alg.puzzle] ? "cube" : alg.puzzle === "sq1" || alg.puzzle === "fto" ? PUZZLE_NAMES[alg.puzzle] : PUZZLE_NAMES[alg.puzzle].toLowerCase()} before it&apos;s added.{" "}
+          {isBlindPuzzle(alg.puzzle) ? "It has to do exactly this and nothing else." : alg.puzzle === "sq1" ? "A turn of the layers at the start is fine." : "A turn of the top at the start is fine."}
         </p>
       )}
     </form>

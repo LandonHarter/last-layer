@@ -65,3 +65,36 @@ export const THEMES: ThemeDef[] = [
 
 export const THEME_IDS = THEMES.map((t) => t.id);
 export const themeById = (id: string | undefined) => THEMES.find((t) => t.id === id) ?? THEMES[0];
+
+/** FTO scramble colours, the same in every theme (eight faces), the common scheme: white on top, green in front. */
+export const FTO_SCRAMBLE_COLORS = {
+  U: "#ffffff",
+  F: "#009b48",
+  R: "#c41e3a",
+  L: "#7b3fc4",
+  B: "#0046ad",
+  BR: "#9a9a9a",
+  BL: "#ff7a1a",
+  D: "#ffd500",
+} as const;
+
+/**
+ * Megaminx scramble colours, the same in every theme (a theme has six
+ * sticker colours; the megaminx needs twelve). White on top and green in
+ * front, as the WCA scrambles it; opposite faces get a paler or greyer
+ * partner (grey under white, beige under green, …).
+ */
+export const MEGA_SCRAMBLE_COLORS = {
+  U: "#ffffff",
+  F: "#009b48",
+  R: "#c41e3a",
+  BR: "#0046ad",
+  BL: "#ffd500",
+  L: "#7b3fc4",
+  D: "#9a9a9a",
+  B: "#f3ddae",
+  DBL: "#ff8fc7",
+  DBR: "#8fe07a",
+  DL: "#7fd3ff",
+  DR: "#ff7a1a",
+} as const;

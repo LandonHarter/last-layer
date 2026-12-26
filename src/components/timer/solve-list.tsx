@@ -4,13 +4,16 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { VideoIcon } from "lucide-react";
 import { MoveSequence } from "@/components/algs/move-sequence";
+import { MultiResult } from "@/components/timer/multi-result";
 import { CasePicker } from "@/components/timer/case-picker";
 import { PenaltyToggle } from "@/components/timer/penalty-toggle";
 import { SolveReplay } from "@/components/timer/solve-replay";
 import { ClipDialog } from "@/components/timer/clip-dialog";
+import { slowLine } from "@/components/timer/slow-practice";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { formatMs, formatSolve, type Solve } from "@/lib/solves";
+import { EVENTS, splitScrambles, type TimerEvent } from "@/lib/events";
+import { formatMs, formatSolve, formatValue, type Solve } from "@/lib/solves";
 import { rollingAverage } from "@/lib/stats";
 import { useRecorder } from "@/lib/video/recorder";
 
@@ -18,9 +21,28 @@ const SHOWN = 200;
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+/** "Memo 21.40, execution 33.02" for a blind solve with a split. */
+export const memoLine = (s: Solve) => (s.memoMs === undefined ? "" : `Memo ${formatMs(s.memoMs)}, execution ${formatMs(s.ms - s.memoMs)}`);
+
 /** Newest-first list of a session's solves. Each row opens its details. */
-export function SolveList({ solves, times, onDelete }: { solves: Solve[]; times: number[]; onDelete: (s: Solve) => void }) {
-  const ao5 = useMemo(() => rollingAverage(times, 5), [times]);
+export function SolveList({
+  solves,
+  times,
+  event = "3x3",
+  onDelete,
+  pauseMs,
+}: {
+  solves: Solve[];
+  times: number[];
+  event?: TimerEvent;
+  onDelete: (s: Solve) => void;
+  /** Slow practice sessions: what counts as a pause, for each solve's line. */
+  pauseMs?: number;
+}) {
+  const { format, unit, puzzle } = EVENTS[event];
+  // Events ranked by a mean of 3 list that instead; multi-blind has no average.
+  const window = format === "mo3" || format === "bo3" ? 3 : 5;
+  const ao5 = useMemo(() => rollingAverage(times, window), [times, window]);
   const rows = solves.map((s, i) => ({ solve: s, index: i + 1, ao5: ao5[i] })).slice(-SHOWN).reverse();
   const [replay, setReplay] = useState<Solve | null>(null);
   const [watch, setWatch] = useState<Solve | null>(null);
@@ -45,22 +67,30 @@ export function SolveList({ solves, times, onDelete }: { solves: Solve[]; times:
                     {formatSolve(solve)}
                     {recorder.saved.has(solve.id) && <VideoIcon aria-label="Saved clip" className="ml-1.5 inline size-3.5 align-[-0.15em] text-muted-foreground" />}
                   </span>
-                  <span className="text-right text-muted-foreground">{ao5 === null ? "" : formatMs(ao5)}</span>
+                  <span className="text-right text-muted-foreground">{ao5 === null || unit === "multi" ? "" : formatValue(ao5, unit)}</span>
                 </PopoverTrigger>
                 <PopoverContent side="left" align="start" className="w-80 gap-3 p-4">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="font-clock text-4xl">{formatSolve(solve)}</span>
                     <span className="text-xs text-muted-foreground">Solve {index}</span>
                   </div>
-                  <MoveSequence alg={solve.scramble} className="text-sm leading-snug" />
+                  <div className="flex max-h-60 flex-col gap-2 overflow-y-auto">
+                    {splitScrambles(solve.scramble).map((s, i) => (
+                      <MoveSequence key={i} alg={s} className="text-sm leading-snug" />
+                    ))}
+                  </div>
+                  {solve.memoMs !== undefined && <p className="text-xs text-muted-foreground tabular-nums">{memoLine(solve)}</p>}
                   <p className="text-xs text-muted-foreground">
                     {dateFormat.format(solve.at)}
                     {solve.inspectionMs !== undefined && `. Inspection ${formatMs(solve.inspectionMs, 1)} s`}
                   </p>
-                  <div className="-ml-2.5 flex items-center gap-1">
-                    <CasePicker solve={solve} step="oll" />
-                    <CasePicker solve={solve} step="pll" />
-                  </div>
+                  {pauseMs !== undefined && slowLine(solve, pauseMs) && <p className="text-xs text-muted-foreground tabular-nums">{slowLine(solve, pauseMs)}</p>}
+                  {puzzle === "3x3" && unit === "time" && !EVENTS[event].blind && (
+                    <div className="-ml-2.5 flex items-center gap-1">
+                      <CasePicker solve={solve} step="oll" />
+                      <CasePicker solve={solve} step="pll" />
+                    </div>
+                  )}
                   {(solve.moves || hasClip(solve)) && (
                     <div className="flex flex-wrap gap-2">
                       {solve.moves && (
@@ -76,7 +106,7 @@ export function SolveList({ solves, times, onDelete }: { solves: Solve[]; times:
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-2">
-                    <PenaltyToggle solve={solve} />
+                    {solve.cubesTried !== undefined ? <MultiResult solve={solve} /> : <PenaltyToggle solve={solve} />}
                     <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-missed" onClick={() => onDelete(solve)}>
                       Delete
                     </Button>

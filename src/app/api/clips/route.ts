@@ -1,11 +1,12 @@
 import { getSession } from "@/lib/auth";
 import { ClipError, listClips, startUpload } from "@/lib/clips.server";
 
-/** The solves that have a saved video. */
+/** Every saved video: `clips` with what the library shows, and `solveIds` for a quick check. */
 export async function GET() {
   const session = await getSession();
   if (!session) return Response.json({ error: "Sign in first" }, { status: 401 });
-  return Response.json({ solveIds: await listClips(session.user.id) });
+  const clips = await listClips(session.user.id);
+  return Response.json({ clips, solveIds: clips.map((c) => c.solveId) });
 }
 
 /** Start saving a video: `{ solveId, mime, bytes }` gives a URL to PUT the file to. */

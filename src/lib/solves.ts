@@ -1,7 +1,9 @@
 "use client";
 
+import type { Face } from "./cube";
 import { isTimerPuzzle, type TimerPuzzle } from "./scramble";
-import { DNF } from "./stats";
+import { EVENTS, isTimerEvent, multiCounts, resultValue, type ResultUnit, type TimerEvent } from "./events";
+import { cleanSlow, type SlowSettings } from "./slow";
 import { createStore } from "./store";
 
 export type Penalty = "none" | "+2" | "dnf";
@@ -25,15 +27,33 @@ export type Solve = {
   daily?: number;
   /** Smart cube solves: every turn with its time from the start, encoded by `encodeMoves` (`smartcube/moves.ts`). */
   moves?: string;
+  /** Slow practice: the metronome's tempo, beats per minute, with beat one on the clock start. */
+  bpm?: number;
+  /** Blind solves: from the start to the end of the memo. */
+  memoMs?: number;
+  /** Fewest moves: the solution's length. The result, instead of the time. */
+  moveCount?: number;
+  /** Multi-blind: cubes solved out of cubes tried. */
+  cubesSolved?: number;
+  cubesTried?: number;
 };
 
 /** The last-layer steps a solve can be tagged with. */
 export type SolveStep = "oll" | "pll";
 
-/** A group of solves on one puzzle. Sessions saved before puzzles existed are 3x3. */
-export type Session = { id: string; name: string; puzzle?: TimerPuzzle };
+/** A group of solves of one event. Sessions saved before events have only a puzzle, and the oldest neither (3x3). */
+export type Session = {
+  id: string;
+  name: string;
+  puzzle?: TimerPuzzle;
+  event?: TimerEvent;
+  /** A slow practice session: its metronome and pause settings (see `slow.ts`). */
+  slow?: SlowSettings;
+};
 
-export const sessionPuzzle = (s: Session | undefined): TimerPuzzle => (isTimerPuzzle(s?.puzzle) ? s.puzzle : "3x3");
+export const sessionEvent = (s: Session | undefined): TimerEvent => (isTimerEvent(s?.event) ? s.event : isTimerPuzzle(s?.puzzle) ? s.puzzle : "3x3");
+export const sessionPuzzle = (s: Session | undefined): TimerPuzzle => EVENTS[sessionEvent(s)].puzzle;
+export const sessionUnit = (s: Session | undefined): ResultUnit => EVENTS[sessionEvent(s)].unit;
 
 type TimerData = { solves: Solve[]; sessions: Session[]; current: string };
 
@@ -48,6 +68,10 @@ export type TimerSettings = {
   holdMs: number;
   /** WCA inspection: 15 s, +2 after 15, DNF after 17. */
   inspection: boolean;
+  /** Blind events: the first tap ends the memo, the next one stops the clock. */
+  memoSplit: boolean;
+  /** Multi-blind: how many cubes the next attempt has. */
+  multiCubes: number;
   /** Show the running time, or just "Solving". */
   showRunning: boolean;
   /** Start and stop with Space (or a tap), read a Stackmat plugged into an audio input, or type each time in. */
@@ -66,6 +90,10 @@ export type TimerSettings = {
   videoUnderMs: number;
   /** For `top`: save solves among the session's best this many. */
   videoTopN: number;
+  /** Cross colours you solve on, for the solve review: one, it and its opposite, or any. */
+  crossColors: "fixed" | "dual" | "full";
+  /** Your cross colour, cube frame (white is U, see `review/review.ts` `COLOUR_NAME`). */
+  crossColor: Face;
 };
 
 export type VideoSaveRule = "none" | "all" | "under" | "top" | "pb";
@@ -73,6 +101,8 @@ export type VideoSaveRule = "none" | "all" | "under" | "top" | "pb";
 const settingsStore = createStore<TimerSettings>("last-layer:timer-settings:v1", {
   holdMs: 300,
   inspection: false,
+  memoSplit: true,
+  multiCubes: 3,
   showRunning: true,
   input: "keyboard",
   stackmatDevice: "",
@@ -82,6 +112,8 @@ const settingsStore = createStore<TimerSettings>("last-layer:timer-settings:v1",
   videoSave: "none",
   videoUnderMs: 10000,
   videoTopN: 5,
+  crossColors: "fixed",
+  crossColor: "U",
 });
 export const useTimerSettings = settingsStore.use;
 export const updateTimerSettings = (change: Partial<TimerSettings>) => settingsStore.update((s) => ({ ...s, ...change }));
@@ -96,6 +128,14 @@ export function addSolve(solve: Omit<Solve, "id" | "session">): Solve {
 
 export function setPenalty(id: string, penalty: Penalty) {
   timerStore.update((d) => ({ ...d, solves: d.solves.map((s) => (s.id === id ? { ...s, penalty } : s)) }));
+}
+
+/** Set how many cubes of a multi-blind attempt were solved. Too few makes it a DNF. */
+export function setCubesSolved(id: string, solved: number) {
+  timerStore.update((d) => ({
+    ...d,
+    solves: d.solves.map((s) => (s.id === id && s.cubesTried ? { ...s, cubesSolved: solved, penalty: multiCounts(solved, s.cubesTried) ? "none" : "dnf" } : s)),
+  }));
 }
 
 /** Tag a solve with the OLL or PLL case it had, or clear it with undefined. */
@@ -122,19 +162,39 @@ export function setCurrentSession(id: string) {
   timerStore.update((d) => ({ ...d, current: id }));
 }
 
-export function addSession(name: string, puzzle: TimerPuzzle = "3x3"): Session {
-  const session = { id: newId(), name, puzzle };
+/** Save a solve into a given session rather than the current one. */
+export function addSolveTo(session: string, solve: Omit<Solve, "id" | "session">): Solve {
+  const full = { ...solve, id: newId(), session };
+  timerStore.update((d) => ({ ...d, solves: [...d.solves, full] }));
+  return full;
+}
+
+export function addSession(name: string, event: TimerEvent = "3x3", slow?: SlowSettings): Session {
+  const session: Session = { id: newId(), name, puzzle: EVENTS[event].puzzle, event, ...(slow && { slow }) };
   timerStore.update((d) => ({ ...d, sessions: [...d.sessions, session], current: session.id }));
   return session;
 }
+
+/** Mark a session as slow practice (with its settings), or back to a normal one with undefined. */
+export function setSessionSlow(id: string, slow: SlowSettings | undefined) {
+  timerStore.update((d) => ({ ...d, sessions: d.sessions.map((s) => (s.id === id ? { ...s, slow } : s)) }));
+}
+
+/** Change some of a slow session's settings. */
+export function updateSessionSlow(id: string, change: Partial<SlowSettings>) {
+  timerStore.update((d) => ({ ...d, sessions: d.sessions.map((s) => (s.id === id && s.slow ? { ...s, slow: { ...s.slow, ...change } } : s)) }));
+}
+
+/** A session's slow practice settings with defaults filled in, or null for a normal session. */
+export const sessionSlow = (s: Session | undefined): SlowSettings | null => (s?.slow ? cleanSlow(s.slow) : null);
 
 export function renameSession(id: string, name: string) {
   timerStore.update((d) => ({ ...d, sessions: d.sessions.map((s) => (s.id === id ? { ...s, name } : s)) }));
 }
 
-/** Change the puzzle a session scrambles for. Its solves stay. */
-export function setSessionPuzzle(id: string, puzzle: TimerPuzzle) {
-  timerStore.update((d) => ({ ...d, sessions: d.sessions.map((s) => (s.id === id ? { ...s, puzzle } : s)) }));
+/** Change the event a session is for. Its solves stay. */
+export function setSessionEvent(id: string, event: TimerEvent) {
+  timerStore.update((d) => ({ ...d, sessions: d.sessions.map((s) => (s.id === id ? { ...s, event, puzzle: EVENTS[event].puzzle } : s)) }));
 }
 
 /**
@@ -180,9 +240,23 @@ export function importTimerData(data: Partial<TimerData>) {
   });
 }
 
-/** Time that counts, in ms: +2 adds two seconds, DNF is Infinity. */
-export function effectiveMs(s: Pick<Solve, "ms" | "penalty">): number {
-  return s.penalty === "dnf" ? DNF : s.penalty === "+2" ? s.ms + 2000 : s.ms;
+/** Time that counts, in ms: +2 adds two seconds, DNF is Infinity. Fewest moves and multi-blind: see `resultValue`. */
+export const effectiveMs = (s: Pick<Solve, "ms" | "penalty" | "moveCount" | "cubesSolved" | "cubesTried">): number => resultValue(s);
+
+/** A result value (or an average of them) as text: times as clock times, moves as 28 or 27.33. */
+export function formatValue(value: number | null | undefined, unit: ResultUnit = "time"): string {
+  if (unit !== "moves" || value === null || value === undefined || !Number.isFinite(value)) return formatMs(value);
+  const moves = value / 1000;
+  return Number.isInteger(moves) ? String(moves) : moves.toFixed(2);
+}
+
+/** Minutes and whole seconds, the way multi-blind times are written: 32:10, 1:00:00. */
+function formatLong(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const mm = Math.floor(s / 60) % 60;
+  const h = Math.floor(s / 3600);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${two(mm)}:${two(s % 60)}` : `${mm}:${two(s % 60)}`;
 }
 
 /** 12.34, 1:02.34, DNF. Pass decimals 1 while the clock runs if you like. */
@@ -198,7 +272,10 @@ export function formatMs(ms: number | null | undefined, decimals = 2): string {
   return minutes ? `${minutes}:${seconds < 10 ? "0" : ""}${s}` : s;
 }
 
-export function formatSolve(s: Pick<Solve, "ms" | "penalty">): string {
+export function formatSolve(s: Pick<Solve, "ms" | "penalty" | "moveCount" | "cubesSolved" | "cubesTried">): string {
+  // A multi-blind DNF still says how many cubes, so a slip in the count can be spotted.
+  if (s.cubesTried !== undefined) return s.penalty === "dnf" ? `DNF (${s.cubesSolved ?? 0}/${s.cubesTried})` : `${s.cubesSolved ?? 0}/${s.cubesTried} ${formatLong(s.ms)}`;
+  if (s.moveCount !== undefined && s.penalty !== "dnf") return String(s.moveCount);
   if (s.penalty === "dnf") return "DNF";
   return s.penalty === "+2" ? `${formatMs(s.ms + 2000)}+` : formatMs(s.ms);
 }

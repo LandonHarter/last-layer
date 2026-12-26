@@ -1,29 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { RefreshCwIcon, Settings2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { MoveSequence } from "@/components/algs/move-sequence";
 import { ScrambleNet } from "@/components/timer/scramble-net";
 import { SessionPicker } from "@/components/timer/session-picker";
-import { SolveList } from "@/components/timer/solve-list";
+import { memoLine, SolveList } from "@/components/timer/solve-list";
 import { SolveReplay } from "@/components/timer/solve-replay";
 import { CasePicker } from "@/components/timer/case-picker";
 import { PenaltyToggle } from "@/components/timer/penalty-toggle";
+import { AddMovesButton } from "@/components/timer/add-moves";
+import { MultiResult } from "@/components/timer/multi-result";
 import { AddTimeButton, TypedClock, type TypedTime } from "@/components/timer/add-time";
 import { SessionStats } from "@/components/timer/session-stats";
 import { DailyCard } from "@/components/timer/daily-card";
 import { ClipDialog } from "@/components/timer/clip-dialog";
-import { Button } from "@/components/ui/button";
+import { CrossColorSettings } from "@/components/timer/solve-review";
+import { CubeGuideLine, guideProgress } from "@/components/smartcube/cube-guide-line";
+import { BeatPulse, SlowBar, SlowStats, slowLine, useSlowPractice } from "@/components/timer/slow-practice";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { dailyRuns, todayRun } from "@/lib/daily";
-import { cubeSize, scrambleFor, type TimerPuzzle } from "@/lib/scramble";
-import { useSolver } from "@/lib/use-solver";
-import type { StackmatPacket } from "@/lib/stackmat";
+import { EVENTS, MAX_MULTI_CUBES, multiLimitMs, smartCubeEvent, splitScrambles, type TimerEvent } from "@/lib/events";
+import { cubeSize } from "@/lib/scramble";
+import { useScrambler } from "@/lib/use-solver";
+import { readMat, type MatReading, type StackmatPacket } from "@/lib/stackmat";
 import { useAudioInputs, useStackmat, type StackmatConnection } from "@/lib/use-stackmat";
 import {
   addSolve,
@@ -31,9 +38,11 @@ import {
   effectiveMs,
   formatMs,
   formatSolve,
+  formatValue,
   getTimerData,
   restoreSolve,
-  sessionPuzzle,
+  sessionEvent,
+  sessionSlow,
   updateTimerSettings,
   useTimerData,
   useTimerSettings,
@@ -42,12 +51,12 @@ import {
   type TimerSettings,
   type VideoSaveRule,
 } from "@/lib/solves";
-import { averageOf } from "@/lib/stats";
+import { averageOf, best } from "@/lib/stats";
 import { isSolved } from "@/lib/cube";
 import { ScrambleGuide, type GuideStatus } from "@/lib/smartcube/guide";
 import { encodeMoves, fitTimes, mergeQuarterTurns } from "@/lib/smartcube/moves";
 import { identifyCases } from "@/lib/smartcube/splits";
-import { cubeState, markSolved, onCubeTurn, useSmartCube, VIRTUAL_CUBE, type CubeTurn } from "@/lib/smartcube/store";
+import { cubeState, onCubeTurn, useSmartCube, VIRTUAL_CUBE, type CubeTurn } from "@/lib/smartcube/store";
 import { signedIn } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { autoSave } from "@/lib/video/rules";
@@ -85,7 +94,12 @@ export function TimerView() {
   const data = useTimerData();
   const settings = useTimerSettings();
   const solves = useMemo(() => data.solves.filter((s) => s.session === data.current), [data]);
-  const puzzle = sessionPuzzle(data.sessions.find((s) => s.id === data.current));
+  const session = data.sessions.find((s) => s.id === data.current);
+  const event = sessionEvent(session);
+  const info = EVENTS[event];
+  const { puzzle, unit, blind } = info;
+  const cubes = unit === "multi" ? Math.min(MAX_MULTI_CUBES, Math.max(2, settings.multiCubes)) : 1;
+  const slow = useMemo(() => sessionSlow(session), [session]);
   const times = useMemo(() => solves.map(effectiveMs), [solves]);
   const runs = useMemo(() => dailyRuns(data.solves, data.current), [data]);
   // "Start daily" waits for the next solve; it belongs to the session it was pressed in.
@@ -96,7 +110,7 @@ export function TimerView() {
 
   const cube = useSmartCube();
   const cubeInput = settings.input === "cube";
-  const cubeReady = puzzle === "3x3" && cube.status === "connected";
+  const cubeReady = smartCubeEvent(event) && cube.status === "connected";
   // A smart cube runs the timer on 3x3 sessions once it's connected.
   const cubeLive = cubeInput && cubeReady;
   // With the keyboard or a Stackmat running the clock, a connected cube still follows the scramble and records the solve.
@@ -109,33 +123,29 @@ export function TimerView() {
 
   const [phase, setPhaseState] = useState<Phase>("idle");
   const [now, setNow] = useState(0);
-  // Kept with the puzzle it was made for: after a session switch, the old one must not be drawn as the new puzzle.
-  const [scrambled, setScrambled] = useState({ puzzle, text: "" });
-  const scramble = scrambled.puzzle === puzzle ? scrambled.text : "";
-  const { sq1Scramble } = useSolver();
-  // Square-1 scrambles are random-state, made in the worker; the next one is made while this one is solved.
-  const nextSq1 = useRef<Promise<string> | null>(null);
+  // Kept with the event it was made for: after a session switch, the old one must not be drawn as the new puzzle.
+  const [scrambled, setScrambled] = useState({ event, cubes, text: "" });
+  const scramble = scrambled.event === event && scrambled.cubes === cubes ? scrambled.text : "";
+  // Scrambles are made in the worker; the next one is made while this one is solved.
+  const makeScramble = useScrambler();
   const scrambleSeq = useRef(0);
   const newScramble = useCallback(
-    (p: TimerPuzzle) => {
+    (e: TimerEvent, count: number) => {
       const seq = ++scrambleSeq.current;
-      if (p !== "sq1") return setScrambled({ puzzle: p, text: scrambleFor(p) });
-      setScrambled({ puzzle: p, text: "" });
-      const pending = nextSq1.current ?? sq1Scramble();
-      nextSq1.current = sq1Scramble();
-      nextSq1.current.catch(() => {});
-      pending
-        // A worker that stopped (a remount) takes its requests with it: ask the new one, then make it here.
-        .catch(() => {
-          nextSq1.current = null;
-          return sq1Scramble().catch(() => scrambleFor(p));
-        })
-        .then((text) => {
-          if (scrambleSeq.current === seq) setScrambled({ puzzle: p, text });
-        });
+      setScrambled({ event: e, cubes: count, text: "" });
+      makeScramble(e, count).then((text) => {
+        if (scrambleSeq.current === seq) setScrambled({ event: e, cubes: count, text });
+      });
     },
-    [sq1Scramble],
+    [makeScramble],
   );
+  /** Blind solves: when the memo ended, ms from the start. */
+  const memoRef = useRef<number | null>(null);
+  const [memoMs, setMemoMs] = useState<number | null>(null);
+  const setMemo = useCallback((ms: number | null) => {
+    memoRef.current = ms;
+    setMemoMs(ms);
+  }, []);
   const [lastId, setLastId] = useState<string | null>(null);
   const [inspectStart, setInspectStartState] = useState<number | null>(null);
 
@@ -148,10 +158,11 @@ export function TimerView() {
   const swallowRelease = useRef(false);
   const scrambleRef = useRef(scramble);
   const settingsRef = useRef<TimerSettings>(settings);
-  const puzzleRef = useRef<TimerPuzzle>(puzzle);
+  const eventRef = useRef({ event, cubes });
   scrambleRef.current = scramble;
-  settingsRef.current = settings;
-  puzzleRef.current = puzzle;
+  // Blind solves have no inspection: the clock starts with the memo (WCA B1a).
+  settingsRef.current = blind ? { ...settings, inspection: false } : settings;
+  eventRef.current = { event, cubes };
 
   const setPhase = useCallback((p: Phase) => {
     phaseRef.current = p;
@@ -161,6 +172,10 @@ export function TimerView() {
     inspectStartRef.current = t;
     setInspectStartState(t);
   }, []);
+
+  const slowPractice = useSlowPractice({ sessionId: data.current, slow, phase, startRef, beatOnFirstTurn: cubeTrack && !cubeLive, tracked: cubeTrack });
+  const slowRef = useRef(slowPractice);
+  slowRef.current = slowPractice;
 
   /** The daily size to tag the solve being saved with: today's run until it's full, or a freshly started one. */
   const dailyTag = useCallback((): number | undefined => {
@@ -173,8 +188,8 @@ export function TimerView() {
   }, []);
 
   // Scrambles are random, so make the first one on the client to keep hydration stable.
-  // A session on another puzzle needs a scramble for that puzzle.
-  useEffect(() => newScramble(puzzle), [puzzle, newScramble]);
+  // Another event, or another number of multi-blind cubes, needs its own.
+  useEffect(() => newScramble(event, cubes), [event, cubes, newScramble]);
 
   // Hide the rest of the page while inspecting or solving.
   useEffect(() => {
@@ -208,6 +223,7 @@ export function TimerView() {
     window.clearTimeout(holdTimer.current);
     setInspectStart(null);
     armInspection.current = false;
+    setMemo(null);
     setPhase("idle");
     // A cube that isn't running the clock forgets the thrown-away attempt and looks at the scramble again.
     const g = guideRef.current;
@@ -218,7 +234,7 @@ export function TimerView() {
       cubeMoves.current = [];
       track.current = "waiting";
     }
-  }, [setPhase, setInspectStart]);
+  }, [setPhase, setInspectStart, setMemo]);
 
   /**
    * Stop the clock. A Stackmat passes its own time, which is the one that counts.
@@ -245,6 +261,11 @@ export function TimerView() {
         // Not a CFOP solve we can read: no tags.
       }
     }
+    if (memoRef.current !== null) extra.memoMs = Math.min(ms, memoRef.current);
+    setMemo(null);
+    const { event: solved, cubes: tried } = eventRef.current;
+    // Every cube counts as solved until you say otherwise.
+    if (EVENTS[solved].unit === "multi") Object.assign(extra, { cubesTried: tried, cubesSolved: tried });
     setInspectStart(null);
     // The mat and the cube stop themselves, so no key is down to swallow.
     swallowRelease.current = stackmatMs === undefined && !byCube;
@@ -257,43 +278,66 @@ export function TimerView() {
       at: Date.now(),
       inspectionMs,
       daily: dailyTag(),
+      bpm: slowRef.current.bpmNow(),
       ...extra,
     });
+    slowRef.current.solved(solve);
     const set = settingsRef.current;
     if (set.videoOn) {
       const session = getTimerData().solves.filter((s) => s.session === solve.session);
       stopRecording(solve.id, set.videoTailMs, signedIn() && autoSave(set, solve, session));
     }
     setLastId(solve.id);
-    newScramble(puzzleRef.current);
-  }, [setPhase, setInspectStart, newScramble, dailyTag]);
+    newScramble(solved, tried);
+  }, [setPhase, setInspectStart, setMemo, newScramble, dailyTag]);
+
+  /** A tap or key while the clock runs: the end of the memo on a blind solve, otherwise the stop. */
+  const tapRunning = useCallback(() => {
+    const { event: e } = eventRef.current;
+    if (EVENTS[e].blind && settingsRef.current.memoSplit && memoRef.current === null) return setMemo(Math.round(performance.now() - startRef.current));
+    // A Stackmat stops itself.
+    if (settingsRef.current.input !== "stackmat") stop();
+  }, [setMemo, stop]);
 
   /** Save a time typed in by hand, against the scramble on screen. */
   const addTyped = useCallback(
     (t: TypedTime) => {
-      const solve = addSolve({ ...t, scramble: scrambleRef.current, at: Date.now(), daily: dailyTag() });
+      const { event: e, cubes: tried } = eventRef.current;
+      const multi = EVENTS[e].unit === "multi" ? { cubesTried: tried, cubesSolved: tried } : {};
+      const solve = addSolve({ ...t, ...multi, scramble: scrambleRef.current, at: Date.now(), daily: dailyTag() });
       setLastId(solve.id);
-      newScramble(puzzleRef.current);
+      newScramble(e, tried);
       toast(`Added ${formatSolve(solve)}`, { action: { label: "Undo", onClick: () => deleteSolve(solve.id) } });
     },
     [newScramble, dailyTag],
   );
 
+  /** Save a fewest moves result worked out on paper. */
+  const addMoves = useCallback(
+    (moves: number | null) => {
+      const solve = addSolve({ ms: 0, penalty: moves === null ? "dnf" : "none", moveCount: moves ?? 0, scramble: scrambleRef.current, at: Date.now() });
+      setLastId(solve.id);
+      newScramble(eventRef.current.event, 1);
+      toast(`Added ${formatSolve(solve)}${moves === null ? "" : " moves"}`, { action: { label: "Undo", onClick: () => deleteSolve(solve.id) } });
+    },
+    [newScramble],
+  );
+
   // Press: start holding (or inspection). Release: start the clock if it's ready.
   const press = useCallback(() => {
-    if (settingsRef.current.input === "typing") return;
+    if (settingsRef.current.input === "typing" || EVENTS[eventRef.current.event].unit === "moves") return;
     const p = phaseRef.current;
     // The cube starts itself; a key or tap only stops it, in case the cube lost track.
-    if (settingsRef.current.input === "cube") return p === "running" ? stop() : undefined;
+    if (settingsRef.current.input === "cube") return p === "running" ? tapRunning() : undefined;
     const stackmat = settingsRef.current.input === "stackmat";
-    if (p === "running") return stackmat ? undefined : stop();
+    if (p === "running") return tapRunning();
     if (p === "idle" && settingsRef.current.inspection) {
       armInspection.current = true;
       return;
     }
     // With a Stackmat, the mat starts the clock; Space only starts inspection.
     if (!stackmat && (p === "idle" || p === "inspecting")) beginHold();
-  }, [beginHold, stop]);
+  }, [beginHold, tapRunning]);
 
   const release = useCallback(() => {
     if (settingsRef.current.input === "typing" || settingsRef.current.input === "cube") {
@@ -331,14 +375,14 @@ export function TimerView() {
     function onKeyDown(e: KeyboardEvent) {
       if (ignore(e)) return;
       if (phaseRef.current === "running") {
-        if (settingsRef.current.input === "stackmat") return;
-        // Any key stops the clock, like slapping a stackmat.
+        // Any key stops the clock, like slapping a stackmat (on a blind solve, the first one ends the memo).
         if (e.repeat || ["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
         e.preventDefault();
-        return stop();
+        return tapRunning();
       }
       if (e.key === "Escape") return cancel();
-      if (e.key !== " ") return;
+      // Fewest moves has no clock here, so Space keeps working on its buttons.
+      if (e.key !== " " || EVENTS[eventRef.current.event].unit === "moves") return;
       e.preventDefault();
       if (!e.repeat) press();
     }
@@ -352,9 +396,9 @@ export function TimerView() {
       }
     }
     // A tap anywhere stops a running clock; the timer area handles its own taps first.
-    function onPointerDown() {
-      if (phaseRef.current !== "running" || settingsRef.current.input === "stackmat") return;
-      stop();
+    function onPointerDown(e: PointerEvent) {
+      if (phaseRef.current !== "running" || (e.target instanceof Element && e.target.closest("[data-timer-pad]"))) return;
+      tapRunning();
       // This release lands outside the timer area, so nothing will consume it.
       swallowRelease.current = false;
     }
@@ -366,36 +410,32 @@ export function TimerView() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [cancel, press, release, stop]);
+  }, [cancel, press, release, tapRunning]);
 
   useEffect(() => () => window.clearTimeout(holdTimer.current), []);
 
   // The Stackmat drives the phases itself: hands down, green, running, stopped.
-  const lastPacket = useRef<StackmatPacket | null>(null);
+  const lastReading = useRef<MatReading | null>(null);
   const onPacket = useCallback(
     (packet: StackmatPacket, at: number) => {
-      const prev = lastPacket.current;
-      lastPacket.current = packet;
+      const prev = lastReading.current;
       const p = phaseRef.current;
-      const running = packet.ms > 0 && (packet.status === " " || (prev !== null && packet.ms > prev.ms && packet.status !== "S"));
-      if (running) {
+      const { event: mat, reading } = readMat(prev, packet, at, p === "running");
+      lastReading.current = reading;
+      if (mat === "running") {
         // Follow the mat's time, and let the clock face run smoothly between packets.
-        startRef.current = at - packet.ms;
+        startRef.current = reading.changedAt - packet.ms;
         if (p !== "running") {
           window.clearTimeout(holdTimer.current);
           armInspection.current = false;
           setNow(at);
           setPhase("running");
         }
-        return;
-      }
-      if (p === "running") {
-        // Reset mid-solve throws the solve away; anything else stopped it.
-        return packet.status === "I" ? cancel() : stop(packet.ms);
-      }
-      const hands = packet.status === "A" ? "ready" : packet.status === "L" || packet.status === "R" || packet.status === "C" ? "holding" : null;
-      if (hands && packet.status !== prev?.status) setPhase(hands);
-      else if (!hands && (p === "holding" || p === "ready")) setPhase(inspectStartRef.current === null ? "idle" : "inspecting");
+      } else if (mat === "stopped") stop(packet.ms);
+      else if (mat === "reset") cancel();
+      else if (mat === "ready" || mat === "holding") {
+        if (packet.status !== prev?.packet.status) setPhase(mat);
+      } else if (p === "holding" || p === "ready") setPhase(inspectStartRef.current === null ? "idle" : "inspecting");
     },
     [cancel, setPhase, stop],
   );
@@ -440,16 +480,19 @@ export function TimerView() {
           cubeMoves.current = [];
         }
         cubeMoves.current.push(t);
+        slowRef.current.turn(t.local);
         if (isSolved(t.state)) track.current = "done";
         return;
       }
       if (p === "running") {
         cubeMoves.current.push(t);
+        slowRef.current.turn(t.local);
         if (isSolved(t.state)) stop(undefined, true);
         return;
       }
       if (p === "inspecting" || p === "ready") {
         cubeMoves.current = [t];
+        slowRef.current.turn(t.local);
         startRef.current = t.local;
         setNow(performance.now());
         setPhase("running");
@@ -487,12 +530,13 @@ export function TimerView() {
 
   // Leaving Stackmat mode mid-solve leaves nothing running, and typing never runs the clock.
   useEffect(() => {
-    if (!stackmat) lastPacket.current = null;
+    if (!stackmat) lastReading.current = null;
     if (!stackmat && phaseRef.current !== "idle") cancel();
   }, [settings.input, stackmat, cancel]);
 
   const last = solves.find((s) => s.id === lastId) ?? solves.at(-1) ?? null;
   const [replaying, setReplaying] = useState(false);
+  const [multiAt, setMultiAt] = useState(0);
   const [watching, setWatching] = useState(false);
   const lastHasClip = !!last && (recorder.last?.solveId === last.id || recorder.saved.has(last.id));
   const inspecting = inspectStart !== null && phase !== "running";
@@ -505,8 +549,10 @@ export function TimerView() {
   else if (phase === "holding" || phase === "ready") face = formatMs(0);
   else face = last ? formatSolve(last) : formatMs(0);
 
+  /** Past the WCA time limit for this many cubes. */
+  const overLimit = unit === "multi" && phase === "running" && now - startRef.current > multiLimitMs(cubes);
   const faceColor =
-    phase === "holding"
+    phase === "holding" || overLimit
       ? "text-missed"
       : phase === "ready"
         ? "text-learned"
@@ -522,8 +568,16 @@ export function TimerView() {
     toast(`Deleted ${formatSolve(solve)}`, { action: { label: "Undo", onClick: () => restoreSolve(solve) } });
   }
 
-  const ao5 = averageOf(times, 5);
-  const ao12 = averageOf(times, 12);
+  // Under the clock: the averages the event is ranked by.
+  const headline: [string, string][] =
+    unit === "multi"
+      ? []
+      : info.format === "ao5"
+        ? [["ao5", formatMs(averageOf(times, 5))], ["ao12", formatMs(averageOf(times, 12))]]
+        : [
+            blind || unit === "moves" ? ["best", formatValue(best(times), unit)] : ["ao5", formatMs(averageOf(times, 5))],
+            info.format === "bo5" ? ["ao5", formatMs(averageOf(times, 5))] : ["mo3", formatValue(averageOf(times, 3), unit)],
+          ];
   const clockType = "font-clock text-[clamp(5.5rem,19vw,15rem)] leading-none lg:text-[clamp(6rem,11vw,12rem)]";
   const hideWhileTiming = "transition-opacity duration-200 in-data-timing:pointer-events-none in-data-timing:opacity-0";
 
@@ -543,6 +597,7 @@ export function TimerView() {
             header so the clock in it is centred on the screen once the header fades out. */}
         <div
           aria-hidden="true"
+          data-timer-pad=""
           className="absolute inset-x-0 -top-(--header-h) bottom-0 touch-none select-none"
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -556,11 +611,13 @@ export function TimerView() {
         <div className={cn("relative z-10 flex flex-col items-center gap-3 text-center", hideWhileTiming)}>
           <h1 className="sr-only">Timer</h1>
           <div className="min-h-[4.5rem] max-w-3xl">
-            {scramble && (
+            {scramble && unit === "multi" ? (
+              <MultiScrambles scramble={scramble} picked={multiAt} onPick={setMultiAt} />
+            ) : scramble && (
               <MoveSequence
                 key={scramble}
                 alg={scramble}
-                progress={guide?.kind === "on" ? guide : guide?.kind === "off" ? { done: guide.done } : guide?.kind === "scrambled" ? { done: Infinity } : undefined}
+                progress={guideProgress(guide)}
                 className={cn("animate-in justify-center leading-snug duration-200 fade-in-0", scrambleSize)}
               />
             )}
@@ -568,40 +625,75 @@ export function TimerView() {
           {(cubeInput || cubeTrack) && <CubeGuideLine guide={guide} live={cubeReady} connected={cube.status === "connected"} />}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <SessionPicker />
-            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => newScramble(puzzle)}>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => newScramble(event, cubes)}>
               <RefreshCwIcon data-icon="inline-start" />
               New scramble
             </Button>
-            {!typing && <AddTimeButton onAdd={addTyped} />}
-            <TimerSettingsButton settings={settings} />
+            {unit === "moves" ? <AddMovesButton onAdd={addMoves} /> : !typing && <AddTimeButton onAdd={addTyped} />}
+            {unit === "multi" && <CubeCount cubes={cubes} />}
+            <TimerSettingsButton settings={settings} blind={blind} />
           </div>
+          {slow && <SlowBar sessionId={data.current} slow={slow} preview={slowPractice.preview} onPreview={slowPractice.setPreview} />}
         </div>
 
         {/* The clock alone decides the centre; everything else hangs below it. */}
         <div className="pointer-events-none absolute inset-x-0 -top-(--header-h) bottom-0 flex items-center justify-center">
           <div className="relative">
-            {typing ? (
+            {slow && !typing && (
+              <div className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2">
+                <BeatPulse slow={slow} running={phase === "running"} livePauses={slowPractice.livePauses} tracked={cubeTrack} />
+              </div>
+            )}
+            {unit === "moves" ? (
+              <output aria-label="Moves" className={cn(clockType, "block text-center")}>
+                {last ? formatSolve(last) : "–"}
+              </output>
+            ) : typing ? (
               <div className="pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
                 <TypedClock onAdd={addTyped} last={last ? formatSolve(last) : formatMs(0)} className={clockType} />
               </div>
             ) : (
-              <output aria-live="off" aria-label="Time" className={cn(clockType, "block text-center whitespace-nowrap transition-colors duration-100", faceColor)}>
+              <output
+                aria-live="off"
+                aria-label="Time"
+                className={cn(
+                  clockType,
+                  "block text-center whitespace-nowrap transition-colors duration-100",
+                  // "12/13 58:21" is twice as long as a time.
+                  unit === "multi" && "text-[clamp(2.75rem,9vw,8rem)] lg:text-[clamp(3rem,6.5vw,7rem)]",
+                  faceColor,
+                )}
+              >
                 {face}
               </output>
             )}
+            {phase === "running" && memoMs !== null && (
+              <p className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 text-lg tabular-nums text-muted-foreground">Memo {formatMs(memoMs)}</p>
+            )}
             <div className={cn("absolute top-full left-1/2 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col items-center", hideWhileTiming)}>
               <p className="mt-6 flex gap-8 text-lg tabular-nums text-muted-foreground sm:text-xl" aria-live="polite">
-                <span>
-                  ao5 <span className="font-bold text-foreground">{formatMs(ao5)}</span>
-                </span>
-                <span>
-                  ao12 <span className="font-bold text-foreground">{formatMs(ao12)}</span>
-                </span>
+                {headline.map(([label, value]) => (
+                  <span key={label}>
+                    {label} <span className="font-bold text-foreground">{value}</span>
+                  </span>
+                ))}
               </p>
+              {last?.memoMs !== undefined && <p className="mt-2 text-sm tabular-nums text-muted-foreground">{memoLine(last)}</p>}
+              {unit === "multi" && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Next: {cubes} cubes, {multiLimitMs(cubes) / 60000} minutes at most.
+                </p>
+              )}
+              {unit === "moves" && (
+                <Link href="/tools/fmc" className={cn(buttonVariants({ size: "lg" }), "pointer-events-auto mt-4")} onPointerDown={(e) => e.stopPropagation()}>
+                  Start an attempt
+                </Link>
+              )}
+              {slow && last && slowLine(last, slow.pauseMs) && <p className="mt-2 text-sm tabular-nums text-muted-foreground">{slowLine(last, slow.pauseMs)}</p>}
               <div className="pointer-events-auto mt-4 flex min-h-8 items-center gap-1 text-center" onPointerDown={(e) => e.stopPropagation()}>
                 {last ? (
                   <>
-                    <PenaltyToggle solve={last} />
+                    {last.cubesTried !== undefined ? <MultiResult solve={last} className="mr-2" /> : <PenaltyToggle solve={last} />}
                     {last.moves && (
                       <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setReplaying(true)}>
                         Replay
@@ -616,13 +708,13 @@ export function TimerView() {
                       Delete
                     </Button>
                   </>
-                ) : typing ? null : cubeInput ? (
+                ) : typing || unit === "moves" ? null : cubeInput ? (
                   <p className="text-sm text-muted-foreground">Follow the scramble on the cube. Your first turn starts the clock; solving it stops it.</p>
                 ) : stackmat ? (
                   <p className="text-sm text-muted-foreground">Put both hands on the mat until it turns green, then lift them to start.</p>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    Hold <Kbd>Space</Kbd> until the time turns green, then let go to start. Any key stops it.
+                    Hold <Kbd>Space</Kbd> until the time turns green, then let go to start. {blind && settings.memoSplit ? "Any key ends the memo, the next one stops the clock." : "Any key stops it."}
                   </p>
                 )}
               </div>
@@ -643,7 +735,7 @@ export function TimerView() {
                   {recorder.camera === "blocked" ? "Allow the camera to film your solves." : "Couldn't open the camera. Pick another in Settings."}
                 </p>
               )}
-              {last && puzzle === "3x3" && (
+              {last && puzzle === "3x3" && unit === "time" && !blind && (
                 <div className="pointer-events-auto mt-1 flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
                   <CasePicker solve={last} step="oll" />
                   <CasePicker solve={last} step="pll" />
@@ -655,7 +747,7 @@ export function TimerView() {
 
         {/* Bottom-left of the timer on small screens; on desktop, in the empty left column. */}
         <ScrambleNet
-          scramble={scramble}
+          scramble={splitScrambles(scramble)[unit === "multi" ? Math.min(multiAt, cubes - 1) : 0] ?? ""}
           puzzle={puzzle}
           className={cn(
             "pointer-events-none absolute bottom-4 left-4 w-28 sm:bottom-6 sm:left-6 sm:w-48 lg:right-[calc(100%+1.5rem)] lg:left-auto lg:w-56",
@@ -668,9 +760,10 @@ export function TimerView() {
         aria-label="Session"
         className={cn("flex flex-col gap-5 border-t border-border px-4 py-6 sm:px-6 lg:col-start-3 lg:max-h-[calc(100svh-var(--header-h))] lg:border-t-0 lg:border-l", hideWhileTiming)}
       >
-        <DailyCard runs={runs} armed={armedSize} onArm={(size) => setArmed(size === null ? null : { session: data.current, size })} />
-        <SessionStats times={times} />
-        <SolveList solves={solves} times={times} onDelete={removeSolve} />
+        {unit === "time" && <DailyCard runs={runs} armed={armedSize} onArm={(size) => setArmed(size === null ? null : { session: data.current, size })} />}
+        {slow && <SlowStats solves={solves} slow={slow} />}
+        <SessionStats times={times} event={event} solves={solves} />
+        <SolveList solves={solves} times={times} event={event} onDelete={removeSolve} pauseMs={slow?.pauseMs} />
       </aside>
       {replaying && last?.moves && <SolveReplay solve={last} open onOpenChange={setReplaying} />}
       {watching && last && <ClipDialog solve={last} open onOpenChange={setWatching} />}
@@ -678,7 +771,52 @@ export function TimerView() {
   );
 }
 
-function TimerSettingsButton({ settings }: { settings: TimerSettings }) {
+/** Multi-blind: every cube's scramble in a list. Tapping one draws it. */
+function MultiScrambles({ scramble, picked, onPick }: { scramble: string; picked: number; onPick: (i: number) => void }) {
+  return (
+    <ol className="flex max-h-[28svh] flex-col gap-1 overflow-y-auto text-left">
+      {splitScrambles(scramble).map((s, i) => (
+        <li key={i}>
+          <button
+            type="button"
+            aria-pressed={i === picked}
+            onClick={() => onPick(i)}
+            className="flex w-full items-baseline gap-3 rounded-md px-2 py-1 text-left hover:bg-muted aria-pressed:bg-muted"
+          >
+            <span className="w-6 shrink-0 text-right text-sm font-bold tabular-nums text-muted-foreground">{i + 1}</span>
+            <MoveSequence alg={s} className="text-sm leading-snug sm:text-base" />
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** How many cubes the next multi-blind attempt has. */
+function CubeCount({ cubes }: { cubes: number }) {
+  return (
+    <label className="flex items-center gap-2 text-sm text-muted-foreground">
+      Cubes
+      <Input
+        key={cubes}
+        type="number"
+        inputMode="numeric"
+        min={2}
+        max={MAX_MULTI_CUBES}
+        defaultValue={cubes}
+        className="h-7 w-16"
+        onBlur={(e) => {
+          const n = Math.round(Number(e.target.value));
+          if (n >= 2 && n <= MAX_MULTI_CUBES) updateTimerSettings({ multiCubes: n });
+          else e.target.value = String(cubes);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
+    </label>
+  );
+}
+
+function TimerSettingsButton({ settings, blind }: { settings: TimerSettings; blind: boolean }) {
   const row = "flex items-center justify-between gap-4";
   const item = "px-2.5 aria-pressed:bg-foreground aria-pressed:text-background";
   const [open, setOpen] = useState(false);
@@ -765,7 +903,23 @@ function TimerSettingsButton({ settings }: { settings: TimerSettings }) {
         )}
         {settings.input !== "typing" && (
           <>
-            <div className={row}>
+            {blind && (
+              <div className={row}>
+                <span className="text-sm font-medium">Split off the memo</span>
+                <ToggleGroup
+                  value={[settings.memoSplit ? "on" : "off"]}
+                  onValueChange={(v) => v[0] && updateTimerSettings({ memoSplit: v[0] === "on" })}
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  aria-label="Split off the memo"
+                >
+                  <ToggleGroupItem value="off" className={item}>Off</ToggleGroupItem>
+                  <ToggleGroupItem value="on" className={item}>On</ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            )}
+            {!blind && <div className={row}>
               <span className="text-sm font-medium">15 s inspection</span>
               <ToggleGroup
                 value={[settings.inspection ? "on" : "off"]}
@@ -778,7 +932,7 @@ function TimerSettingsButton({ settings }: { settings: TimerSettings }) {
                 <ToggleGroupItem value="off" className={item}>Off</ToggleGroupItem>
                 <ToggleGroupItem value="on" className={item}>On</ToggleGroupItem>
               </ToggleGroup>
-            </div>
+            </div>}
             <div className={row}>
               <span className="text-sm font-medium">Time while solving</span>
               <ToggleGroup
@@ -794,14 +948,17 @@ function TimerSettingsButton({ settings }: { settings: TimerSettings }) {
               </ToggleGroup>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {settings.input === "cube"
+              {blind
+                ? "Blind solves have no inspection: the clock starts when you pick the cube up. With the split on, the first tap or key marks the end of your memo."
+                : settings.input === "cube"
                 ? "With inspection on, the 15 s countdown starts once the cube is scrambled."
-                : `With inspection on, tap Space to start the 15 s countdown, then ${settings.input === "stackmat" ? "start the mat" : "hold to start"}.`}{" "}
-              Starting after 15 s adds +2, after 17 s is a DNF.
+                : `With inspection on, tap Space to start the 15 s countdown, then ${settings.input === "stackmat" ? "start the mat" : "hold to start"}.`}
+              {!blind && " Starting after 15 s adds +2, after 17 s is a DNF."}
             </p>
             {recordingSupported() && <VideoSettings settings={settings} open={open} />}
           </>
         )}
+        {(supportsCube || settings.input === "cube") && <CrossColorSettings settings={settings} />}
       </PopoverContent>
     </Popover>
   );
@@ -950,28 +1107,4 @@ function CameraPreview() {
       )}
     </div>
   );
-}
-
-/** Under the scramble with a smart cube: what to do next. */
-function CubeGuideLine({ guide, live, connected }: { guide: GuideStatus | null; live: boolean; connected: boolean }) {
-  const line = "flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm";
-  if (!connected) return <p className={cn(line, "text-muted-foreground")}>Connect your smart cube with the Bluetooth button at the top.</p>;
-  if (!live) return <p className={cn(line, "text-muted-foreground")}>Smart cubes work in 3x3 sessions.</p>;
-  if (!guide) return null;
-  if (guide.kind === "off")
-    return (
-      <div className={cn(line, "text-missed")} aria-live="polite">
-        Undo <MoveSequence alg={guide.fix} className="text-base" />
-      </div>
-    );
-  if (guide.kind === "lost")
-    return (
-      <div className={cn(line, "pointer-events-auto text-muted-foreground")} onPointerDown={(e) => e.stopPropagation()}>
-        Solve the cube to start this scramble, or if it is solved,
-        <Button variant="outline" size="sm" onClick={markSolved}>
-          Mark solved
-        </Button>
-      </div>
-    );
-  return null;
 }

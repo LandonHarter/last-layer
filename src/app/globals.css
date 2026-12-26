@@ -336,3 +336,15 @@
     animation: none;
   }
 }
+
+/* Slow practice: the metronome dot is full on the beat and fades until the next one. */
+@keyframes beat-fade {
+  from {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  to {
+    opacity: 0.2;
+    transform: scale(1);
+  }
+}

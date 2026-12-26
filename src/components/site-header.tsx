@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpenIcon, ChartLineIcon, GraduationCapIcon, Grid3x3Icon, TargetIcon, TimerIcon, WrenchIcon, type LucideIcon } from "lucide-react";
+import { BookOpenIcon, ChartLineIcon, GraduationCapIcon, Grid3x3Icon, TargetIcon, TimerIcon, VideoIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
 import { BackupMenu } from "@/components/backup-menu";
 import { SmartCubeButton } from "@/components/smartcube/connect-button";
@@ -22,6 +22,7 @@ const NAV: Record<Mode, { href: string; label: string; Icon: LucideIcon }[]> = {
   ],
   timer: [
     { href: "/timer", label: "Timer", Icon: TimerIcon },
+    { href: "/clips", label: "Clips", Icon: VideoIcon },
     { href: "/analyze", label: "Analyze", Icon: ChartLineIcon },
     { href: "/tools", label: "Tools", Icon: WrenchIcon },
   ],

@@ -67,6 +67,11 @@ async function loadFromDb(userId: string): Promise<LoadedData> {
           ...(s.pll && { pll: s.pll }),
           ...(s.daily !== null && { daily: s.daily }),
           ...(s.moves && { moves: s.moves }),
+          ...(s.bpm !== null && { bpm: s.bpm }),
+          ...(s.memoMs !== null && { memoMs: s.memoMs }),
+          ...(s.moveCount !== null && { moveCount: s.moveCount }),
+          ...(s.cubesSolved !== null && { cubesSolved: s.cubesSolved }),
+          ...(s.cubesTried !== null && { cubesTried: s.cubesTried }),
         }),
       ),
     };
@@ -81,7 +86,8 @@ async function loadFromDb(userId: string): Promise<LoadedData> {
   return { onboarded: user?.onboarded ?? false, data };
 }
 
-const solveRow = (userId: string, s: Solve) => ({ ...s, userId, at: BigInt(s.at), inspectionMs: s.inspectionMs ?? null, oll: s.oll ?? null, pll: s.pll ?? null, daily: s.daily ?? null, moves: s.moves ?? null });
+const solveRow = (userId: string, s: Solve) => ({ ...s, userId, at: BigInt(s.at), inspectionMs: s.inspectionMs ?? null, oll: s.oll ?? null, pll: s.pll ?? null, daily: s.daily ?? null, moves: s.moves ?? null, bpm: s.bpm ?? null,
+  memoMs: s.memoMs ?? null, moveCount: s.moveCount ?? null, cubesSolved: s.cubesSolved ?? null, cubesTried: s.cubesTried ?? null });
 const drillRow = (userId: string, a: DrillAttempt) => ({ userId, caseId: a.id, ok: a.ok, ms: a.ms, revealed: a.revealed, hinted: a.hinted ?? null, timed: a.timed ?? false,
   recogMs: a.recogMs ?? null, execMs: a.execMs ?? null, moveCount: a.moveCount ?? null, cube: a.cube ?? null, at: BigInt(a.at) });
 

@@ -7,8 +7,9 @@ import { MoveSequence } from "@/components/algs/move-sequence";
 import { ScrambleNet } from "@/components/timer/scramble-net";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { checkSolution, padScramble } from "@/lib/fmc";
+import { checkSolution } from "@/lib/fmc";
 import { invertAlg } from "@/lib/notation";
+import { addSession, addSolveTo, getTimerData, sessionEvent, setCurrentSession } from "@/lib/solves";
 import { createStore } from "@/lib/store";
 import { useSolver } from "@/lib/use-solver";
 import { cn } from "@/lib/utils";
@@ -18,13 +19,27 @@ const store = createStore<{ attempts: Attempt[] }>("last-layer:fmc:v1", { attemp
 
 const HOUR = 60 * 60 * 1000;
 
+/** Keep the result as a solve too: in the fewest moves session you use, or a new one. */
+function saveToTimer(a: Attempt) {
+  const data = getTimerData();
+  const sessions = data.sessions.filter((s) => sessionEvent(s) === "3x3-fm");
+  let session = sessions.find((s) => s.id === data.current) ?? sessions[0];
+  if (!session) {
+    session = addSession("Fewest moves", "3x3-fm");
+    // Starting a session switches the Timer to it; leave the Timer where it was.
+    setCurrentSession(data.current);
+  }
+  addSolveTo(session.id, { ms: Math.min(a.ms, HOUR), penalty: "none", moveCount: a.moves, scramble: a.scramble, at: a.at });
+}
+
+
 const clock = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
 export function FmcView() {
-  const { scramble: randomState, solve, busy } = useSolver();
+  const { scramble: makeScramble, solve, busy } = useSolver();
   const { attempts } = store.use();
   const [scramble, setScramble] = useState("");
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -42,15 +57,13 @@ export function FmcView() {
     setComputer(null);
     setInverse(false);
     try {
-      // Rarely the padding would merge with the first or last turn; draw again.
-      for (let i = 0; i < 10; i++) {
-        const padded = padScramble(await randomState());
-        if (padded) return setScramble(padded);
-      }
+      setScramble(await makeScramble("3x3-fm"));
     } catch (e) {
+      // The page is going away (or remounting); its next request takes over.
+      if (e instanceof DOMException && e.name === "AbortError") return;
       toast(`Couldn't make a scramble: ${e instanceof Error ? e.message : e}`);
     }
-  }, [randomState]);
+  }, [makeScramble]);
   useEffect(() => {
     newScramble();
   }, [newScramble]);
@@ -69,6 +82,7 @@ export function FmcView() {
     const attempt = { scramble, solution: solution.trim(), moves: check.moves, ms: startedAt === null ? 0 : Date.now() - startedAt, at: Date.now() };
     store.update((d) => ({ attempts: [...d.attempts, attempt] }));
     setDone(attempt);
+    saveToTimer(attempt);
   }
 
   const best = attempts.length ? Math.min(...attempts.map((a) => a.moves)) : null;

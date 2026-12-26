@@ -5,8 +5,11 @@ import { ALGS } from "@/data/algs";
 import { AUFS, caseState, caseStickers, cubeCaseKey, engineFor, fitAlg, setupWorks, stepDone } from "./cases";
 import { CFOP_SETS, isCfopSet, isLastSlotSet } from "./cfop-sets";
 import { megaF2LSolved } from "./megaminx";
-import { belowTopSolved, faceStickers } from "./nxn";
-import { CUBE_SIZE, notationOf, setsOf } from "./puzzles";
+import { applyMoves, belowTopSolved, FACES, faceStickers, identityState } from "./nxn";
+import { netCell } from "./blind";
+import { CUBE_SIZE, isBlindPuzzle, notationOf, setsOf } from "./puzzles";
+import { ftoApply, ftoSolved, ftoTriplesLeft } from "./fto";
+import { skewbCornersSolved, skewbLayerSolved } from "./skewb";
 import {
   applyAlg,
   edgesOriented,
@@ -22,6 +25,8 @@ import {
   topStickerMoves,
 } from "./cube";
 import { faceTurnsOnly, invertAlg, mirrorAlg, parseAlg, simplifyAlg } from "./notation";
+import { bestOneHanded } from "./one-handed";
+import { blankEntry, mainAlg } from "./progress";
 import { makeSetup } from "./setup";
 import { shapeKey, sq1CornersPermuted, sq1CubeShape, sq1Oriented, type Sq1State } from "./sq1";
 
@@ -96,6 +101,14 @@ describe("algorithm data", () => {
     expect(ALGS.filter((a) => a.set === "mega-CP")).toHaveLength(15);
     expect(ALGS.filter((a) => a.set === "sq1-CO")).toHaveLength(7);
     expect(ALGS.filter((a) => a.set === "sq1-EO")).toHaveLength(7);
+    // 2x2: each of the seven orientations with six permutations (four for the symmetric H), per bottom layer.
+    for (const set of ["2x2-CLL", "2x2-EG1", "2x2-EG2"]) expect(ALGS.filter((a) => a.set === set)).toHaveLength(40);
+    // Blind: every pair of targets on different pieces (24 stickers less the buffer's piece), or every single target.
+    for (const [set, count] of Object.entries({
+      "pyra-L4E": 35, "skewb-corners": 2, "skewb-L5C": 16, "fto-corners": 5, "fto-centers": 12,
+      "3bld-corners": 21 * 18, "3bld-edges": 22 * 20, "3bld-OP-corners": 21, "3bld-OP-edges": 22, "3bld-M2": 22, "3bld-parity": 2,
+      "4bld-wings": 23, "4bld-centers": 20, "5bld-wings": 23, "5bld-x-centers": 20, "5bld-t-centers": 20,
+    })) expect(ALGS.filter((a) => a.set === set)).toHaveLength(count);
     // Corners: solved, adjacent or opposite swap on each layer.
     expect(ALGS.filter((a) => a.set === "sq1-CP")).toHaveLength(8);
     expect(ALGS.filter((a) => a.set === "sq1-EP")).toHaveLength(49);
@@ -124,7 +137,12 @@ describe("algorithm data", () => {
       if (a.set === "sq1-EP" || a.set === "sq1-parity") expect(sq1CornersPermuted(state as Sq1State)).toBe(true);
     }
     else if (a.set === "2x2-OLL") expect(faceStickers(state as Uint8Array, 2, "D").every((c) => c === 1)).toBe(true);
-    else if (n && n > 3 && a.group !== "No parity") expect(belowTopSolved(state as Uint8Array, n)).toBe(true);
+    else if (a.puzzle === "skewb") {
+      expect(skewbLayerSolved(state as Uint8Array)).toBe(true);
+      if (a.set === "skewb-L5C") expect(skewbCornersSolved(state as Uint8Array)).toBe(true);
+    } else if (a.puzzle === "fto") expect(engine.before.some((u) => ftoTriplesLeft(engine.apply(state, u) as Uint8Array, a.set === "fto-corners"))).toBe(true);
+    else if (["2x2-CLL", "2x2-EG1", "2x2-EG2"].includes(a.set)) expect(faceStickers(state as Uint8Array, 2, "D").every((c) => c === 1)).toBe(true);
+    else if (n && n > 3 && !isBlindPuzzle(a.puzzle) && a.group !== "No parity") expect(belowTopSolved(state as Uint8Array, n)).toBe(true);
   });
 
   test.each(cube3)("%s: only touches its step", (_id, a) => {
@@ -157,19 +175,21 @@ describe("algorithm data", () => {
     if (a.puzzle === "3x3") for (const alg of a.algs) expect(keepsOrientation(alg)).toBe(true);
   });
 
-  test("no two cases are the same", () => {
-    for (const set of new Set(ALGS.map((a) => a.set))) {
-      // One cubeshape alg can solve two shapes from different angles, so shapes are compared instead.
-      if (set === "sq1-CS") continue;
-      const inSet = ALGS.filter((a) => a.set === set);
-      if (inSet[0].puzzle === "3x3") {
-        const keys = inSet.map(cubeCaseKey);
-        expect(new Set(keys).size).toBe(inSet.length);
-        continue;
-      }
-      for (const a of inSet)
-        for (const b of inSet) if (a !== b && a.group === b.group) expect(fitAlg(a, b.algs[0])).toBeNull();
+  // One cubeshape alg can solve two shapes from different angles, so shapes are compared instead (below).
+  test.each([...new Set(ALGS.map((a) => a.set))].filter((s) => s !== "sq1-CS").map((s) => [s]))("%s: no two cases are the same", (set) => {
+    const inSet = ALGS.filter((a) => a.set === set);
+    if (inSet[0].puzzle === "3x3") {
+      const keys = inSet.map(cubeCaseKey);
+      expect(new Set(keys).size).toBe(inSet.length);
+      return;
     }
+    if (isBlindPuzzle(inSet[0].puzzle)) {
+      // No turns before or after, so the same case would be the same state.
+      expect(new Set(inSet.map((a) => (caseState(a) as Uint8Array).join())).size).toBe(inSet.length);
+      return;
+    }
+    for (const a of inSet)
+      for (const b of inSet) if (a !== b && a.group === b.group) expect(fitAlg(a, b.algs[0])).toBeNull();
   });
 
   test("every Square-1 shape has one cubeshape case", () => {
@@ -193,6 +213,144 @@ describe("algorithm data", () => {
 
   test.each(cases)("%s: no duplicate algorithms", (_id, a) => {
     expect(new Set(a.algs).size).toBe(a.algs.length);
+  });
+});
+
+describe("blind", () => {
+  // Every single-target alg does the same thing besides its swap, so with the core undone after it only three pieces
+  // move: buffer, target and helper. That's what makes an even number of targets cancel.
+  const singles = [
+    ["3bld-OP-corners", "R U' R' U' R U R' F' R U R' U' R' F R", 9],
+    ["3bld-OP-edges", "R U R' U' R' F R2 U' R' U' R U R' F'", 6],
+    ["3bld-M2", "M2", 6],
+    ["4bld-wings", "2R2", 6],
+    ["4bld-centers", "U2", 3],
+    ["5bld-wings", "2R2", 6],
+    ["5bld-x-centers", "U2", 3],
+    ["5bld-t-centers", "U2", 3],
+  ] as const;
+  test.each(singles)("%s: targets chain cleanly", (set, core, stickers) => {
+    for (const a of ALGS.filter((a) => a.set === set)) {
+      const n = CUBE_SIZE[a.puzzle]!;
+      const face = (i: number) => Math.floor(i / (n * n));
+      for (const alg of a.algs) {
+        const end = applyMoves(identityState(n), `${alg} ${invertAlg(core)}`, n);
+        const moved = [...end.keys()].filter((i) => end[i] !== i);
+        // Centres of one colour are alike, so those only count when the colour is wrong.
+        const isCentre = (i: number) => [Math.floor((i % (n * n)) / n), i % n].every((x) => x > 0 && x < n - 1);
+        const counted = moved.filter((i) => (isCentre(i) ? face(end[i]) !== face(i) : true));
+        // The helper itself as the target leaves nothing; a target flipped on the helper's spot moves two pieces; a
+        // centre cycle through two spots of the top shows on two.
+        if (set.includes("centers")) expect(counted.length).toBe(2);
+        else expect([0, (stickers / 3) * 2, stickers]).toContain(counted.length);
+      }
+    }
+  });
+
+  test("big-cube wings: two targets in a row cycle just those, with the slice's own pair trading places on the second", () => {
+    for (const n of [4, 5] as const) {
+      const wings = ALGS.filter((a) => a.set === `${n}bld-wings`);
+      const id = identityState(n);
+      const goes = (alg: string, from: number) => applyMoves(id, alg, n).indexOf(from);
+      const buffer = FACES.indexOf("D") * n * n + n - 2;
+      // Where the buffer goes once the slice is turned back; the helper's own algorithm is just the slice.
+      const targetOf = new Map(wings.map((a) => {
+        const to = goes(`${a.algs[0]} 2R2`, buffer);
+        return [a, to === buffer ? goes("2R2", buffer) : to];
+      }));
+      const byTarget = new Map([...targetOf].map(([a, t]) => [t, a]));
+      const helper = goes("2R2", buffer);
+      const trade = new Map(wings.flatMap((a) => {
+        const t = targetOf.get(a)!;
+        const to = goes("2R2", t);
+        return to !== t && t !== helper ? [[t, to] as const] : [];
+      }));
+      expect([...trade].map(([t]) => byTarget.get(t)!.name).sort()).toEqual(["BDr", "FUr"]);
+      for (const a of wings) for (const b of wings) {
+        const [one, two] = [targetOf.get(a)!, targetOf.get(b)!];
+        if (one === two) continue;
+        const second = byTarget.get(trade.get(two) ?? two)!;
+        const end = applyMoves(id, `${a.algs[0]} ${second.algs[0]}`, n);
+        expect([end[one], end[two], end[buffer]]).toEqual([buffer, one, two]);
+        const colour = (i: number) => Math.floor(i / (n * n));
+        const isCentre = (i: number) => [Math.floor((i % (n * n)) / n), i % n].every((x) => x > 0 && x < n - 1);
+        // Three wings of two stickers; every centre shows its colour.
+        expect([...end.keys()].filter((i) => (isCentre(i) ? colour(end[i]) !== colour(i) : end[i] !== i))).toHaveLength(6);
+      }
+    }
+  });
+
+  test("3-style: exactly the buffer and the two named targets cycle, in order", () => {
+    const at = (name: string) => {
+      const { face, row, col } = netCell(name);
+      return FACES.indexOf(face) * 9 + row * 3 + col;
+    };
+    for (const [set, buffer, stickers] of [["3bld-corners", "UFR", 9], ["3bld-edges", "UF", 6]] as const)
+      for (const a of ALGS.filter((a) => a.set === set)) {
+        const [, one, two] = /\((\w+) (\w+)\)$/.exec(a.name)!;
+        for (const alg of a.algs) {
+          const end = applyMoves(identityState(3), alg, 3);
+          expect(end[at(one)]).toBe(at(buffer));
+          expect(end[at(two)]).toBe(at(one));
+          expect(end[at(buffer)]).toBe(at(two));
+          expect(end.filter((s, i) => s !== i)).toHaveLength(stickers);
+        }
+      }
+  });
+
+  test("how lines read back to the default algorithm", () => {
+    const undo = (alg: string) => invertAlg(alg);
+    const cores: Record<string, string> = { Y: singles[0][1], T: singles[1][1] };
+    // [S: X] is S X S', [A, B] is A B A' B'.
+    const expand = (text: string): string => {
+      const t = text.trim();
+      if (!t.startsWith("[")) return t.split(" ").map((m) => cores[m] ?? m).join(" ");
+      let depth = 0;
+      let end = 0;
+      let split = -1;
+      for (let i = 0; i < t.length; i++) {
+        if (t[i] === "[") depth++;
+        if (t[i] === "]" && --depth === 0) { end = i; break; }
+        if (depth === 1 && split < 0 && (t[i] === ":" || t[i] === ",")) split = i;
+      }
+      const a = expand(t.slice(1, split));
+      const b = expand(t.slice(split + 1, end));
+      const inner = t[split] === ":" ? `${a} ${b} ${undo(a)}` : `${a} ${b} ${undo(a)} ${undo(b)}`;
+      return `${inner} ${end < t.length - 1 ? expand(t.slice(end + 1)) : ""}`.trim();
+    };
+    for (const a of ALGS.filter((a) => a.how)) expect(simplifyAlg(expand(a.how!))).toBe(a.algs[0]);
+  });
+});
+
+test("FTO: any arrangement of the last six centres takes at most two algorithms", () => {
+  const algs = ALGS.filter((a) => a.set === "fto-centers").flatMap((a) => ["", "U", "U'"].map((u) => `${u} ${a.algs[0]} ${invertAlg(u, "thirds")}`));
+  const seen = new Set([ftoSolved().join("")]);
+  for (const a of algs) {
+    const one = ftoApply(ftoSolved(), invertAlg(a, "thirds"));
+    seen.add(one.join(""));
+    for (const b of algs) seen.add(ftoApply(one, invertAlg(b, "thirds")).join(""));
+  }
+  // Six centres, two each of three colours.
+  expect(seen.size).toBe(90);
+});
+
+describe("one-handed", () => {
+  test("every PLL and all but three OLLs have an algorithm that suits one hand", () => {
+    const without = ALGS.filter((a) => (a.set === "OLL" || a.set === "PLL") && !bestOneHanded(a.algs)).map((a) => a.id);
+    expect(without).toEqual(["oll-3", "oll-4", "oll-20"]);
+  });
+
+  test("the one-handed main is its own choice, and falls back sensibly", () => {
+    const t = ALGS.find((a) => a.id === "pll-ub")!;
+    const oh = bestOneHanded(t.algs)!;
+    const slice = t.algs.find((a) => a.includes("M"))!;
+    expect(mainAlg(t, blankEntry())).toBe(t.algs[0]);
+    expect(mainAlg(t, blankEntry(), true)).toBe(oh);
+    expect(mainAlg(t, { ...blankEntry(), main: slice }, true)).toBe(oh);
+    expect(mainAlg(t, { ...blankEntry(), main: slice, mainOh: slice }, true)).toBe(slice);
+    expect(mainAlg(t, { ...blankEntry(), mainOh: oh })).toBe(t.algs[0]);
+    const none = ALGS.find((a) => a.id === "oll-3")!;
+    expect(mainAlg(none, blankEntry(), true)).toBe(none.algs[0]);
   });
 });
 

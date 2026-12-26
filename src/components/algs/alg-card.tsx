@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { slotSiblings, type Alg } from "@/data/algs";
 import { SLOT_INFO } from "@/lib/f2l-slot";
+import { useOneHanded } from "@/lib/hands";
 import { entryFor, mainAlg, STATUS_LABELS, type Entry, type Progress } from "@/lib/progress";
 import { cn } from "@/lib/utils";
 import { CaseImage } from "./case-image";
@@ -12,6 +13,7 @@ import { StatusToggle } from "./status-toggle";
 const SWATCH = { unknown: "bg-unknown", learning: "bg-learning", learned: "bg-learned" } as const;
 
 export function AlgCard({ alg, entry, progress }: { alg: Alg; entry: Entry; progress?: Progress }) {
+  const oh = useOneHanded(alg.puzzle);
   const count = alg.algs.length + (entry.custom?.length ?? 0);
   return (
     // Phones: image and details side by side, the status toggle full width under them.
@@ -37,7 +39,7 @@ export function AlgCard({ alg, entry, progress }: { alg: Alg; entry: Entry; prog
             </span>
           )}
         </div>
-        <MoveSequence alg={mainAlg(alg, entry)} className="text-[0.8rem] leading-snug" />
+        <MoveSequence alg={mainAlg(alg, entry, oh)} className="text-[0.8rem] leading-snug" />
         {count > 1 && (
           <Link href={`/algs/${alg.id}`} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
             {count - 1} more {count - 1 === 1 ? "algorithm" : "algorithms"}

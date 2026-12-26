@@ -6,30 +6,30 @@ import { toast } from "sonner";
 import { MoveSequence } from "@/components/algs/move-sequence";
 import { ScrambleNet } from "@/components/timer/scramble-net";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { scrambleFor, TIMER_PUZZLE_NAMES, TIMER_PUZZLES, type TimerPuzzle } from "@/lib/scramble";
+import { EventSelect } from "@/components/event-select";
+import { EVENTS, type TimerEvent } from "@/lib/events";
 import { useSolver } from "@/lib/use-solver";
 
-const PUZZLE_ITEMS = TIMER_PUZZLES.map((p) => ({ value: p, label: TIMER_PUZZLE_NAMES[p] }));
 const COUNTS = ["5", "12", "25", "50"];
 const TOGGLE_ITEM = "px-3 font-semibold aria-pressed:bg-foreground aria-pressed:text-background";
 
 export function ScramblesView() {
-  const { scramble: randomState, sq1Scramble } = useSolver();
-  const [puzzle, setPuzzle] = useState<TimerPuzzle>("3x3");
+  const { scramble } = useSolver();
+  const [event, setEvent] = useState<TimerEvent>("3x3");
+  const { puzzle } = EVENTS[event];
   const [count, setCount] = useState(5);
   const [showNets, setShowNets] = useState(true);
-  const [scrambles, setScrambles] = useState<string[]>([]);
+  // Kept with their event, so a change of event never draws the old ones as the new puzzle.
+  const [made, setMade] = useState<{ event: TimerEvent; list: string[] }>({ event, list: [] });
+  const scrambles = made.event === event ? made.list : [];
   const [making, setMaking] = useState(false);
 
   const make = useCallback(async () => {
     setMaking(true);
     try {
-      // 3x3 and Square-1 scrambles are random-state, like the WCA's, made in the worker; other puzzles are random moves.
-      const worker = puzzle === "3x3" ? randomState : puzzle === "sq1" ? sq1Scramble : null;
-      const list = worker ? await Promise.all(Array.from({ length: count }, () => worker())) : Array.from({ length: count }, () => scrambleFor(puzzle));
-      setScrambles(list);
+      const list = await Promise.all(Array.from({ length: count }, () => scramble(event)));
+      setMade({ event, list });
     } catch (e) {
       // The page is going away (or remounting); its next request takes over.
       if (e instanceof DOMException && e.name === "AbortError") return;
@@ -37,7 +37,7 @@ export function ScramblesView() {
     } finally {
       setMaking(false);
     }
-  }, [puzzle, count, randomState, sq1Scramble]);
+  }, [event, count, scramble]);
   useEffect(() => {
     make();
   }, [make]);
@@ -48,19 +48,8 @@ export function ScramblesView() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end gap-3 print:hidden">
         <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Puzzle
-          <Select items={PUZZLE_ITEMS} value={puzzle} onValueChange={(v) => v && setPuzzle(v as TimerPuzzle)}>
-            <SelectTrigger className="w-36" aria-label="Puzzle">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              {PUZZLE_ITEMS.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          Event
+          <EventSelect value={event} onChange={setEvent} />
         </label>
         <div className="flex flex-col gap-1.5 text-sm font-medium">
           How many
@@ -88,7 +77,7 @@ export function ScramblesView() {
         </div>
         <label className="flex h-8 items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={showNets} onChange={(e) => setShowNets(e.target.checked)} className="size-4 accent-primary" />
-          Show the scrambled cube
+          Show the scrambled puzzle
         </label>
       </div>
       <ol className="flex flex-col">

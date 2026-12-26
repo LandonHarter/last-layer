@@ -5,8 +5,9 @@
  * than by how many solves you happened to do. Pure functions, no React.
  */
 
+import { resultValue } from "./events";
 import type { Solve } from "./solves";
-import { averageOf, DNF, linearRegression, mean, trimmedAverage } from "./stats";
+import { averageOf, linearRegression, mean, trimmedAverage } from "./stats";
 
 export const DAILY_SIZES = [5, 12, 25, 50];
 export const DEFAULT_DAILY_SIZE = 12;
@@ -45,9 +46,6 @@ export type DailyRun = {
   soFar: number | null;
 };
 
-// Same as `effectiveMs` in solves.ts, kept here so this module stays importable on the server.
-const counted = (s: Pick<Solve, "ms" | "penalty">) => (s.penalty === "dnf" ? DNF : s.penalty === "+2" ? s.ms + 2000 : s.ms);
-
 /** One run per day for a session, oldest day first. */
 export function dailyRuns(solves: Solve[], session: string): DailyRun[] {
   const byDay = new Map<string, Solve[]>();
@@ -64,7 +62,7 @@ export function dailyRuns(solves: Solve[], session: string): DailyRun[] {
       list.sort((a, b) => a.at - b.at);
       const size = list[0].daily!;
       const kept = list.slice(0, size);
-      const times = kept.map(counted);
+      const times = kept.map(resultValue);
       const done = kept.length >= size;
       const finite = times.filter(Number.isFinite);
       const soFar = times.length >= 5 ? trimmedAverage(times) : finite.length ? mean(finite) : null;

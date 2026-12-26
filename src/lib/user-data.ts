@@ -6,6 +6,8 @@
  */
 
 import { DAILY_SIZES } from "./daily";
+import { MAX_BPM, MIN_BPM } from "./slow";
+import { MAX_MULTI_CUBES } from "./events";
 import type { DrillAttempt, Penalty, Solve } from "./solves";
 
 export const TIMER_KEY = "last-layer:timer:v1";
@@ -73,6 +75,9 @@ const INT_MAX = 2 ** 31 - 1;
 /** Longest move record kept for a solve (about 500 turns). */
 export const MAX_MOVES = 5000;
 
+/** Longest scramble kept: a full hour of multi-blind cubes. */
+export const MAX_SCRAMBLE = MAX_MULTI_CUBES * 100;
+
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 const optStr = (v: unknown, max: number) => (str(v, max) && v ? v : undefined);
 const time = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
@@ -81,11 +86,14 @@ const ms = (v: unknown) => Math.min(INT_MAX, Math.round(v as number));
 export function cleanSolve(v: unknown): Solve | null {
   const s = v as Partial<Solve> | null;
   if (!s || !str(s.id, 100) || !s.id || !time(s.ms) || !time(s.at) || !str(s.session, 100)) return null;
+  const count = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : undefined);
+  // Cubes solved only means something next to cubes tried.
+  const tried = count(s.cubesTried, MAX_MULTI_CUBES) || undefined;
   return {
     id: s.id,
     ms: ms(s.ms),
     penalty: PENALTIES.includes(s.penalty as Penalty) ? (s.penalty as Penalty) : "none",
-    scramble: str(s.scramble, 1000) ? s.scramble : "",
+    scramble: str(s.scramble, MAX_SCRAMBLE) ? s.scramble : "",
     at: Math.round(s.at),
     session: s.session,
     inspectionMs: time(s.inspectionMs) ? ms(s.inspectionMs) : undefined,
@@ -93,6 +101,11 @@ export function cleanSolve(v: unknown): Solve | null {
     pll: optStr(s.pll, 50),
     daily: DAILY_SIZES.includes(s.daily as number) ? s.daily : undefined,
     moves: str(s.moves, MAX_MOVES) && /^[URFDLB]['2]?\/\d+( [URFDLB]['2]?\/\d+)*$/.test(s.moves) ? s.moves : undefined,
+    bpm: Number.isInteger(s.bpm) && s.bpm! >= MIN_BPM && s.bpm! <= MAX_BPM ? s.bpm : undefined,
+    memoMs: time(s.memoMs) ? ms(s.memoMs) : undefined,
+    moveCount: count(s.moveCount, 1000),
+    cubesTried: tried,
+    cubesSolved: tried === undefined ? undefined : Math.min(tried, count(s.cubesSolved, MAX_MULTI_CUBES) ?? 0),
   };
 }
 

@@ -19,9 +19,11 @@ export function PenaltyToggle({ solve, className }: { solve: Solve; className?: 
       <ToggleGroupItem value="none" className={ITEM}>
         OK
       </ToggleGroupItem>
-      <ToggleGroupItem value="+2" className={ITEM}>
-        +2
-      </ToggleGroupItem>
+      {solve.moveCount === undefined && (
+        <ToggleGroupItem value="+2" className={ITEM}>
+          +2
+        </ToggleGroupItem>
+      )}
       <ToggleGroupItem value="dnf" className={ITEM}>
         DNF
       </ToggleGroupItem>

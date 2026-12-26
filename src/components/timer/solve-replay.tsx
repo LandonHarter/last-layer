@@ -7,15 +7,18 @@ import { ALGS_BY_ID } from "@/data/algs";
 import { useStickers, WCA_COLOR } from "@/components/timer/scramble-net";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SolveReview } from "@/components/timer/solve-review";
 import { applyAlg, colorOf, faceOf, solvedCube, type Face, type Sticker } from "@/lib/cube";
 import { decodeMoves } from "@/lib/smartcube/moves";
 import { splitsOf, type Step } from "@/lib/smartcube/splits";
 import { formatMs, formatSolve, type Solve } from "@/lib/solves";
 import { cn } from "@/lib/utils";
 
+const VIEW_ITEM = "px-2.5 aria-pressed:bg-foreground aria-pressed:text-background";
 const STEP_LABEL: Record<Step["name"], string> = { cross: "Cross", pair: "Pair", f2l: "F2L", oll: "OLL", pll: "PLL" };
 
-/** Step through a smart cube solve: the cube as it was after each turn, its CFOP steps, and a reconstruction to copy. */
+/** Step through a smart cube solve: the cube as it was after each turn, its CFOP steps, and a reconstruction to copy; or review it for tips. */
 export function SolveReplay({ solve, open, onOpenChange }: { solve: Solve; open: boolean; onOpenChange: (open: boolean) => void }) {
   const moves = useMemo(() => decodeMoves(solve.moves), [solve.moves]);
   const splits = splitsOf(solve);
@@ -27,6 +30,7 @@ export function SolveReplay({ solve, open, onOpenChange }: { solve: Solve; open:
   }, [solve.scramble, moves]);
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [view, setView] = useState<"replay" | "review">("replay");
 
   // Play back at the speed it was solved.
   useEffect(() => {
@@ -65,82 +69,90 @@ export function SolveReplay({ solve, open, onOpenChange }: { solve: Solve; open:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Replay of {formatSolve(solve)}</DialogTitle>
+          <DialogTitle>{view === "review" ? "Review" : "Replay"} of {formatSolve(solve)}</DialogTitle>
           <DialogDescription>
             {moves.length} turns{solve.ms ? `, ${(moves.length / (solve.ms / 1000)).toFixed(1)} per second` : ""}. Held white up, green front.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <div className="flex flex-col gap-3">
-            <CubeNet state={states[at]} />
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="icon-sm" aria-label="Back to the start" onClick={() => (setPlaying(false), setAt(0))}>
-                <SkipBackIcon />
-              </Button>
+        <ToggleGroup value={[view]} onValueChange={(v) => v[0] && setView(v[0] as typeof view)} variant="outline" size="sm" spacing={0} aria-label="View">
+          <ToggleGroupItem value="replay" className={VIEW_ITEM}>Replay</ToggleGroupItem>
+          <ToggleGroupItem value="review" className={VIEW_ITEM}>Review</ToggleGroupItem>
+        </ToggleGroup>
+        {view === "review" ? (
+          <SolveReview solve={solve} onJump={(turn) => (setPlaying(false), setAt(Math.min(turn, moves.length)), setView("replay"))} />
+        ) : (
+          <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="flex flex-col gap-3">
+              <CubeNet state={states[at]} />
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="icon-sm" aria-label="Back to the start" onClick={() => (setPlaying(false), setAt(0))}>
+                  <SkipBackIcon />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={playing ? "Pause" : "Play"}
+                  onClick={() => {
+                    if (!playing && at >= moves.length) setAt(0);
+                    setPlaying(!playing);
+                  }}
+                >
+                  {playing ? <PauseIcon /> : <PlayIcon />}
+                </Button>
+                <input
+                  type="range"
+                  min={0}
+                  max={moves.length}
+                  value={at}
+                  onChange={(e) => (setPlaying(false), setAt(Number(e.target.value)))}
+                  aria-label="Turn"
+                  className="min-w-0 flex-1 accent-primary"
+                />
+                <span className="w-14 text-right text-sm tabular-nums text-muted-foreground">{formatMs(t)}</span>
+              </div>
+              <p className="min-h-6 font-mono text-sm">
+                {at > 0 && (
+                  <>
+                    <span className="text-muted-foreground">{at}.</span> {moves[at - 1].move}
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              {rows.length ? (
+                <ol className="flex flex-col text-sm tabular-nums">
+                  {rows.map((r, i) => (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        onClick={() => (setPlaying(false), setAt(r.end + 1))}
+                        className={cn("grid w-full grid-cols-[3.5rem_1fr_auto] items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-muted", current === r && "bg-muted")}
+                      >
+                        <span className="font-semibold">{STEP_LABEL[r.name]}</span>
+                        <span className="text-muted-foreground">
+                          {r.skipped ? "Skip" : `${r.moves} turn${r.moves === 1 ? "" : "s"}${r.name === "cross" ? "" : `, ${formatMs(r.recogMs)} look`}`}
+                        </span>
+                        <span className="font-semibold">{r.skipped ? "" : formatMs(r.recogMs + r.execMs)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-muted-foreground">No CFOP steps found in this solve.</p>
+              )}
+              <pre className="max-h-48 overflow-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{reconstruction}</pre>
               <Button
                 variant="outline"
-                size="icon-sm"
-                aria-label={playing ? "Pause" : "Play"}
-                onClick={() => {
-                  if (!playing && at >= moves.length) setAt(0);
-                  setPlaying(!playing);
-                }}
+                size="sm"
+                className="self-start"
+                onClick={() => navigator.clipboard.writeText(reconstruction).then(() => toast("Copied the reconstruction"), () => toast("Couldn't copy"))}
               >
-                {playing ? <PauseIcon /> : <PlayIcon />}
+                <CopyIcon data-icon="inline-start" />
+                Copy reconstruction
               </Button>
-              <input
-                type="range"
-                min={0}
-                max={moves.length}
-                value={at}
-                onChange={(e) => (setPlaying(false), setAt(Number(e.target.value)))}
-                aria-label="Turn"
-                className="min-w-0 flex-1 accent-primary"
-              />
-              <span className="w-14 text-right text-sm tabular-nums text-muted-foreground">{formatMs(t)}</span>
             </div>
-            <p className="min-h-6 font-mono text-sm">
-              {at > 0 && (
-                <>
-                  <span className="text-muted-foreground">{at}.</span> {moves[at - 1].move}
-                </>
-              )}
-            </p>
           </div>
-          <div className="flex flex-col gap-3">
-            {rows.length ? (
-              <ol className="flex flex-col text-sm tabular-nums">
-                {rows.map((r, i) => (
-                  <li key={i}>
-                    <button
-                      type="button"
-                      onClick={() => (setPlaying(false), setAt(r.end + 1))}
-                      className={cn("grid w-full grid-cols-[3.5rem_1fr_auto] items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-muted", current === r && "bg-muted")}
-                    >
-                      <span className="font-semibold">{STEP_LABEL[r.name]}</span>
-                      <span className="text-muted-foreground">
-                        {r.skipped ? "Skip" : `${r.moves} turn${r.moves === 1 ? "" : "s"}${r.name === "cross" ? "" : `, ${formatMs(r.recogMs)} look`}`}
-                      </span>
-                      <span className="font-semibold">{r.skipped ? "" : formatMs(r.recogMs + r.execMs)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="text-sm text-muted-foreground">No CFOP steps found in this solve.</p>
-            )}
-            <pre className="max-h-48 overflow-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{reconstruction}</pre>
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => navigator.clipboard.writeText(reconstruction).then(() => toast("Copied the reconstruction"), () => toast("Couldn't copy"))}
-            >
-              <CopyIcon data-icon="inline-start" />
-              Copy reconstruction
-            </Button>
-          </div>
-        </div>
+        )}
       </DialogContent>
     </Dialog>
   );

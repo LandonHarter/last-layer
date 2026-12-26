@@ -8,7 +8,7 @@ export function CaseImage({ alg, className }: { alg: Alg; className?: string }) 
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={`/cases/${alg.id}.svg`}
-      alt={`${alg.name} case, ${isLastSlotSet(alg.set) ? "front-right slot view" : "top view"}`}
+      alt={`${alg.name} case, ${isLastSlotSet(alg.set) ? "front-right slot view" : alg.puzzle.endsWith("-bld") || alg.puzzle === "pyraminx" ? "unfolded" : "top view"}`}
       width={240}
       height={240}
       loading="lazy"

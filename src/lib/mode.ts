@@ -13,7 +13,7 @@ export const MODE_HOME: Record<Mode, string> = { algs: "/", timer: "/timer" };
 
 /** Pages that belong to one mode. Analyze and Tools belong to both and follow the stored mode. */
 export function modeForPath(pathname: string): Mode | null {
-  if (pathname.startsWith("/timer")) return "timer";
+  if (pathname.startsWith("/timer") || pathname.startsWith("/clips")) return "timer";
   if (pathname.startsWith("/analyze") || pathname.startsWith("/tools")) return null;
   return "algs";
 }

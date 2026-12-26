@@ -2,6 +2,8 @@ import { ALL_SETS, PUZZLE_NAMES, PUZZLES, SET_INFO, setsOf, type AlgSet, type Pu
 import { PUZZLE_ALGS } from "./puzzle-algs";
 import { SQ1_ALGS } from "./sq1-algs";
 import { CFOP_ALGS } from "./cfop-algs";
+import { EVENT_ALGS } from "./event-algs";
+import OH_ALGS from "./oh-algs.json";
 import { F2L_SLOTS, slotAlgs, slotCaseId, type F2LSlot } from "@/lib/f2l-slot";
 
 export type { AlgSet, Puzzle };
@@ -14,6 +16,8 @@ export type Alg = {
   group: string;
   /** Every known algorithm for the case. The first is the default main. */
   algs: string[];
+  /** Blind: how the default is built, as `[setup: [A, B]]` (do A, do B, undo A, undo B). */
+  how?: string;
   /** F2L only: the slot the pair goes into. Front-right cases are the ones in `ALGS`. */
   slot?: F2LSlot;
   /** F2L slot cases: the id of the front-right case they are moved from. */
@@ -1217,18 +1221,21 @@ const pll: [string, string, string[]][] = [
   ]],
 ];
 
+/** One-handed algorithms found by `scripts/find-algs.ts oh`, after the bank's own. */
+const withOneHanded = (id: string, algs: string[]) => [...algs, ...((OH_ALGS as Record<string, string[]>)[id] ?? [])];
+
 export const ALGS: Alg[] = [
   ...f2l.map(([n, group, algs]) => ({ id: `f2l-${n}`, puzzle: "3x3" as const, set: "F2L" as const, name: `F2L ${n}`, group, algs, slot: "FR" as const })),
-  ...oll.map(([n, group, algs]) => ({ id: `oll-${n}`, puzzle: "3x3" as const, set: "OLL" as const, name: `OLL ${n}`, group, algs })),
+  ...oll.map(([n, group, algs]) => ({ id: `oll-${n}`, puzzle: "3x3" as const, set: "OLL" as const, name: `OLL ${n}`, group, algs: withOneHanded(`oll-${n}`, algs) })),
   ...pll.map(([n, group, algs]) => ({
     id: `pll-${n.toLowerCase()}`,
     puzzle: "3x3" as const,
     set: "PLL" as const,
     name: `${n} perm`,
     group,
-    algs,
+    algs: withOneHanded(`pll-${n.toLowerCase()}`, algs),
   })),
-  ...[...CFOP_ALGS, ...PUZZLE_ALGS, ...SQ1_ALGS].map((a) => ({ ...a, puzzle: SET_INFO[a.set].puzzle })),
+  ...[...CFOP_ALGS, ...PUZZLE_ALGS, ...SQ1_ALGS, ...EVENT_ALGS].map((a) => ({ ...a, puzzle: SET_INFO[a.set].puzzle })),
 ];
 
 /**

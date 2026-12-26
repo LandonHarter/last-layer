@@ -119,6 +119,15 @@ model Solve {
   daily        Int?
   /// Smart cube solves: the turns with their times, "R/0 U'/112 ..." (ms from the start).
   moves        String?
+  /// Slow practice: the metronome's tempo during the solve, beats per minute (beat one on the clock start).
+  bpm          Int?
+  /// Blind solves: when the memo ended (ms from the start).
+  memoMs       Int?
+  /// Fewest moves: the solution's length.
+  moveCount    Int?
+  /// Multi-blind: cubes solved out of cubes tried.
+  cubesSolved  Int?
+  cubesTried   Int?
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, id])

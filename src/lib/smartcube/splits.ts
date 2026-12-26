@@ -44,14 +44,14 @@ function piecesHome(state: Sticker[], where: (pos: Vec) => boolean): boolean {
   return state.every((s) => !where(s.pos) || home(s));
 }
 
-function crossDone(state: Sticker[], face: Face): boolean {
+export function crossDone(state: Sticker[], face: Face): boolean {
   const n = NORMALS[face];
   const a = axisOf(n);
   return piecesHome(state, (p) => p[a] === n[a] && p.filter((v) => v !== 0).length === 2);
 }
 
 /** Pairs solved on top of the `face` cross. */
-function pairsDone(state: Sticker[], face: Face): number {
+export function pairsDone(state: Sticker[], face: Face): number {
   const n = NORMALS[face];
   const a = axisOf(n);
   const [i, j] = [0, 1, 2].filter((k) => k !== a);
@@ -153,10 +153,16 @@ export function computeSplits(scramble: string, moves: TimedMove[]): Splits | nu
 }
 
 /** The state turned so the cross is down, recoloured so checks read colours relative to the centres. */
-function crossDown(state: Sticker[], cross: Face): Sticker[] {
+export function crossDown(state: Sticker[], cross: Face): Sticker[] {
   // Only face turns reach here, so each centre is still on its own face.
+  const { top, front } = crossHold(cross);
+  return recolourToCentres(applyAlg(state, rotationFor(top, front)!));
+}
+
+/** How the cube is held with the `cross` colour down (cube frame colours): its opposite up, and the first side colour in front. */
+export function crossHold(cross: Face): { top: Face; front: Face } {
   const front = (["F", "R", "B", "L"] as Face[]).find((f) => f !== cross && f !== OPPOSITE[cross]) ?? "F";
-  return recolourToCentres(applyAlg(state, rotationFor(OPPOSITE[cross], front)!));
+  return { top: OPPOSITE[cross], front };
 }
 
 const OLLS = ALGS.filter((a) => a.set === "OLL");

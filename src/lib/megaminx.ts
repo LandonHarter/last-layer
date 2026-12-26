@@ -135,16 +135,19 @@ const TURN = Object.fromEntries(
   }),
 ) as Record<MegaFace, Int32Array>;
 
-// y: the whole puzzle a fifth clockwise seen from above.
-const Y_MAP = (() => {
-  const u = MODEL.normals.U;
+/** Where each face goes when the whole puzzle turns a fifth clockwise seen from `axis`. */
+function rotationMap(axis: MegaFace): Record<MegaFace, MegaFace> {
+  const k = MODEL.normals[axis];
   const out = {} as Record<MegaFace, MegaFace>;
   for (const f of MEGA_FACES) {
-    const turned = rotateAbout(MODEL.normals[f], u, (-2 * Math.PI) / 5);
+    const turned = rotateAbout(MODEL.normals[f], k, (-2 * Math.PI) / 5);
     out[f] = MEGA_FACES.reduce((best, g) => (dot(MODEL.normals[g], turned) > dot(MODEL.normals[best], turned) ? g : best));
   }
   return out;
-})();
+}
+
+// y: the whole puzzle a fifth clockwise seen from above.
+const Y_MAP = rotationMap("U");
 const Y_PERM = permFrom((f) => Y_MAP[f], () => true);
 
 export type MegaState = Uint8Array;
@@ -167,6 +170,47 @@ export function megaApply<T extends Uint8Array | Int32Array>(state: T, alg: stri
       for (let i = 0; i < cur.length; i++) next[perm[i]] = cur[i];
       cur = next;
     }
+  }
+  return cur;
+}
+
+function permuteBy<T extends Uint8Array | Int32Array>(state: T, perm: Int32Array, times: number): T {
+  let cur = state;
+  for (let t = 0; t < times; t++) {
+    const next = new (cur.constructor as { new (len: number): T })(cur.length);
+    for (let i = 0; i < cur.length; i++) next[perm[i]] = cur[i];
+    cur = next;
+  }
+  return cur;
+}
+
+// Pochmann scramble moves (WCA 12d) keep the three pieces at the top left still: R++ turns the
+// whole puzzle but the L layer two fifths, clockwise seen from the right (DBR, opposite L); D++
+// turns all but the U layer two fifths, clockwise seen from below. Each is a whole-puzzle
+// rotation with the still layer turned back.
+const WIDE: Record<"R" | "D", { rotation: Int32Array; still: MegaFace }> = {
+  R: { rotation: permFrom((f) => rotationMap("DBR")[f], () => true), still: "L" },
+  D: { rotation: permFrom((f) => rotationMap("D")[f], () => true), still: "U" },
+};
+
+/**
+ * A WCA megaminx scramble applied to a state: R++ R-- D++ D-- (see `WIDE`)
+ * and U or U'. Other moves go through `megaApply`.
+ */
+export function megaScrambleApply<T extends Uint8Array | Int32Array>(state: T, scramble: string): T {
+  let cur = state;
+  for (const token of scramble.split(/\s+/).filter(Boolean)) {
+    const m = /^([RD])(\+\+|--)$/.exec(token);
+    if (!m) {
+      cur = megaApply(cur, token);
+      continue;
+    }
+    const { rotation, still } = WIDE[m[1] as "R" | "D"];
+    // Clockwise is two fifths; counter-clockwise two fifths back, which is three forward.
+    const fifths = m[2] === "++" ? 2 : 3;
+    cur = permuteBy(cur, rotation, fifths);
+    // The still layer went round with the rest, the other way seen from its own side: turn it back.
+    cur = permuteBy(cur, TURN[still], fifths);
   }
   return cur;
 }

@@ -128,7 +128,7 @@ export function NormalityTest({ values, log, onLogChange, format }: { values: nu
 
 // ---------------------------------------------------------------------------
 
-export function TrendTest({ samples, format, unit }: { samples: Sample[]; format: (ms: number) => string; unit: string }) {
+export function TrendTest({ samples, format, unit, suffix = " s" }: { suffix?: string; samples: Sample[]; format: (ms: number) => string; unit: string }) {
   const [by, setBy] = useState<"n" | "date">("n");
   const reg = useMemo(() => {
     const kept = samples.filter((s) => !s.excluded && Number.isFinite(s.value));
@@ -164,7 +164,7 @@ export function TrendTest({ samples, format, unit }: { samples: Sample[]; format
         <>
           <Figures
             items={[
-              [`Change ${perLabel}`, `${change > 0 ? "+" : "−"}${format(Math.abs(change))} s`],
+              [`Change ${perLabel}`, `${change > 0 ? "+" : "−"}${format(Math.abs(change))}${suffix}`],
               ["p-value", pValue(reg.p)],
               ["R²", reg.r2.toFixed(3)],
             ]}
@@ -172,7 +172,7 @@ export function TrendTest({ samples, format, unit }: { samples: Sample[]; format
           <Verdict>
             {reg.p < 0.05 ? (
               <>
-                You&apos;re getting {faster ? "faster" : "slower"} by about {format(Math.abs(change))} s {perLabel}, and that&apos;s unlikely to be chance ({pValue(reg.p)}).
+                You&apos;re getting {faster ? "faster" : "slower"} by about {format(Math.abs(change))}{suffix} {perLabel}, and that&apos;s unlikely to be chance ({pValue(reg.p)}).
               </>
             ) : (
               <>No clear trend yet ({pValue(reg.p)}). Times move around more than they drift.</>
@@ -190,7 +190,7 @@ export function TrendTest({ samples, format, unit }: { samples: Sample[]; format
 
 type Split = { a: Sample[]; b: Sample[]; aLabel: string; bLabel: string };
 
-export function CompareTest({ samples, dimensions, format, unit }: { samples: Sample[]; dimensions: string[]; format: (ms: number) => string; unit: string }) {
+export function CompareTest({ samples, dimensions, format, unit, suffix = " s" }: { suffix?: string; samples: Sample[]; dimensions: string[]; format: (ms: number) => string; unit: string }) {
   const [by, setBy] = useState<string>("halves");
   const [recent, setRecent] = useState(50);
   const kept = useMemo(() => samples.filter((s) => !s.excluded && Number.isFinite(s.value)), [samples]);
@@ -268,14 +268,14 @@ export function CompareTest({ samples, dimensions, format, unit }: { samples: Sa
             items={[
               [split.aLabel, `${format(mean(split.a.map((s) => s.value)))} (${split.a.length})`],
               [split.bLabel, `${format(mean(split.b.map((s) => s.value)))} (${split.b.length})`],
-              ["Difference", `${format(Math.abs(result.diff))} s`],
-              ["Change, 95% interval", `${signed(-result.high, format)} to ${signed(-result.low, format)} s`],
+              ["Difference", `${format(Math.abs(result.diff))}${suffix}`],
+              ["Change, 95% interval", `${signed(-result.high, format)} to ${signed(-result.low, format)}${suffix}`],
               ["p-value", pValue(result.p)],
               ["Effect size d", Math.abs(result.d).toFixed(2)],
             ]}
           />
           <Verdict>
-            {split.bLabel} is {format(Math.abs(result.diff))} s {result.diff > 0 ? "faster" : "slower"} on average than {split.aLabel.toLowerCase()}.{" "}
+            {split.bLabel} is {format(Math.abs(result.diff))}{suffix} {result.diff > 0 ? "faster" : "slower"} on average than {split.aLabel.toLowerCase()}.{" "}
             {result.p < 0.05 ? `That's unlikely to be chance (${pValue(result.p)}, Welch's t-test)` : `That could easily be chance (${pValue(result.p)}, Welch's t-test)`}
             {`, and the effect is ${effectWord(result.d)}.`}
           </Verdict>
@@ -317,7 +317,7 @@ function GroupPick({ value, values, onChange, label }: { value: string; values: 
  * Singles use your actual times and two fitted curves; averages are simulated by
  * drawing from your times (a bootstrap), DNFs included.
  */
-export function ChancesTest({ pool, format, averages }: { pool: number[]; format: (ms: number) => string; averages: boolean }) {
+export function ChancesTest({ pool, format, averages, moves }: { pool: number[]; format: (ms: number) => string; averages: boolean; /** Results are move counts, not times. */ moves?: boolean }) {
   const finite = useMemo(() => pool.filter(Number.isFinite), [pool]);
   const med = finite.length ? quantile(finite, 0.5) : 0;
   const [target, setTarget] = useState<string>("");
@@ -367,9 +367,9 @@ export function ChancesTest({ pool, format, averages }: { pool: number[]; format
           value={target === "" ? (targetMs / 1000).toFixed(1) : target}
           onChange={(e) => setTarget(e.target.value)}
           className="h-8 w-24 font-semibold"
-          aria-label="Target time in seconds"
+          aria-label={moves ? "Target in moves" : "Target time in seconds"}
         />
-        <span className="text-muted-foreground">seconds</span>
+        <span className="text-muted-foreground">{moves ? "moves" : "seconds"}</span>
       </label>
       {!result ? (
         <p className="text-sm text-muted-foreground">Needs at least 5 times.</p>

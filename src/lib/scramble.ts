@@ -1,14 +1,16 @@
 import { applyAlg, colorOf, solvedCube, stickerAt, type Face, type Sticker, type Vec } from "./cube";
 import { applyMoves, faceStickers, FACES as NXN_FACES, solvedState } from "./nxn";
+import { clockScramble } from "./clock";
+import { ftoScramble } from "./fto";
 import { sq1RandomStateScramble } from "./sq1-solver";
 
 const AXIS: Record<string, number> = { U: 0, D: 0, R: 1, L: 1, F: 2, B: 2 };
 const SUFFIXES = ["", "'", "2"];
 
 /** Puzzles the timer can scramble. */
-export type TimerPuzzle = "2x2" | "3x3" | "4x4" | "5x5" | "6x6" | "7x7" | "megaminx" | "pyraminx" | "skewb" | "sq1";
+export type TimerPuzzle = "2x2" | "3x3" | "4x4" | "5x5" | "6x6" | "7x7" | "megaminx" | "pyraminx" | "skewb" | "sq1" | "clock" | "fto";
 
-export const TIMER_PUZZLES: TimerPuzzle[] = ["3x3", "2x2", "4x4", "5x5", "6x6", "7x7", "megaminx", "pyraminx", "skewb", "sq1"];
+export const TIMER_PUZZLES: TimerPuzzle[] = ["3x3", "2x2", "4x4", "5x5", "6x6", "7x7", "megaminx", "pyraminx", "skewb", "sq1", "clock", "fto"];
 
 export const TIMER_PUZZLE_NAMES: Record<TimerPuzzle, string> = {
   "2x2": "2x2",
@@ -21,6 +23,8 @@ export const TIMER_PUZZLE_NAMES: Record<TimerPuzzle, string> = {
   pyraminx: "Pyraminx",
   skewb: "Skewb",
   sq1: "Square-1",
+  clock: "Clock",
+  fto: "FTO",
 };
 
 export const isTimerPuzzle = (v: unknown): v is TimerPuzzle => TIMER_PUZZLES.includes(v as TimerPuzzle);
@@ -101,18 +105,36 @@ function megaminxScramble(random: () => number): string {
  */
 export const sq1Scramble = (random: () => number = Math.random) => sq1RandomStateScramble(random);
 
+/** Pyraminx tips, each turned one way, the other, or not at all. */
+export const pyraTips = (random: () => number = Math.random): string[] =>
+  ["u", "l", "r", "b"].flatMap((tip) => {
+    const turn = pick(["", "'", null], random);
+    return turn === null ? [] : [tip + turn];
+  });
+
+/**
+ * Turns that leave a cube held in one of its 24 ways at random, added to blind
+ * scrambles (WCA 4b3a). Odd cubes use wide turns, which move the centres
+ * without a rotation; the 4x4, whose wide turns can't, uses rotations.
+ */
+export function orientationTurns(puzzle: TimerPuzzle, random: () => number = Math.random): string {
+  const [tilt, side, spin] = puzzle === "3x3" ? ["Rw", "Fw", "Uw"] : puzzle === "5x5" ? ["3Rw", "3Fw", "3Uw"] : ["x", "z", "y"];
+  const first = pick(["", tilt, `${tilt}2`, `${tilt}'`, side, `${side}'`], random);
+  const second = pick(["", spin, `${spin}2`, `${spin}'`], random);
+  return [first, second].filter(Boolean).join(" ");
+}
+
+/** A scramble made on the spot, from random turns (Square-1 and Clock: a random state). `event-scramble.ts` has the WCA-style ones. */
 export function scrambleFor(puzzle: TimerPuzzle, random: () => number = Math.random): string {
   const n = CUBE_N[puzzle];
   if (n) return cubeScramble(n, random);
   if (puzzle === "megaminx") return megaminxScramble(random);
   if (puzzle === "sq1") return sq1Scramble(random);
   if (puzzle === "skewb") return cornerScramble(["R", "U", "L", "B"], 11, random).join(" ");
+  if (puzzle === "clock") return clockScramble(random);
+  if (puzzle === "fto") return ftoScramble(random);
   // Pyraminx: the big corners, then each tip turned (or not) on its own.
-  const tips = ["u", "l", "r", "b"].flatMap((tip) => {
-    const turn = pick(["", "'", null], random);
-    return turn === null ? [] : [tip + turn];
-  });
-  return [...cornerScramble(["U", "L", "R", "B"], 10, random), ...tips].join(" ");
+  return [...cornerScramble(["U", "L", "R", "B"], 10, random), ...pyraTips(random)].join(" ");
 }
 
 // Cell (row, col) of each face in an unfolded net, as a position on the cube.

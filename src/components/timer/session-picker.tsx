@@ -3,44 +3,58 @@
 import { useState } from "react";
 import { SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+import { EventSelect } from "@/components/event-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TIMER_PUZZLE_NAMES, TIMER_PUZZLES, type TimerPuzzle } from "@/lib/scramble";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { EVENTS, eventName, type TimerEvent } from "@/lib/events";
 import {
   addSession,
   deleteSession,
   renameSession,
   restoreSession,
-  sessionPuzzle,
+  sessionEvent,
   setCurrentSession,
-  setSessionPuzzle,
+  setSessionEvent,
+  setSessionSlow,
   useTimerData,
   type Session,
 } from "@/lib/solves";
+import { DEFAULT_SLOW } from "@/lib/slow";
 import { cn } from "@/lib/utils";
 
-const PUZZLE_ITEMS = TIMER_PUZZLES.map((p) => ({ value: p, label: TIMER_PUZZLE_NAMES[p] }));
+const KIND_ITEM = "px-2.5 aria-pressed:bg-foreground aria-pressed:text-background";
 
-function PuzzleSelect({ value, onChange, id }: { value: TimerPuzzle; onChange: (p: TimerPuzzle) => void; id?: string }) {
+/** Normal or slow practice, for a session. */
+function KindToggle({ slow, onChange, id }: { slow: boolean; onChange: (slow: boolean) => void; id?: string }) {
   return (
-    <Select items={PUZZLE_ITEMS} value={value} onValueChange={(v) => v && onChange(v as TimerPuzzle)}>
-      <SelectTrigger id={id} className="w-32 shrink-0" aria-label="Puzzle">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        {PUZZLE_ITEMS.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <ToggleGroup
+      id={id}
+      value={[slow ? "slow" : "normal"]}
+      onValueChange={(v) => v[0] && onChange(v[0] === "slow")}
+      variant="outline"
+      size="sm"
+      spacing={0}
+      aria-label="Kind of session"
+    >
+      <ToggleGroupItem value="normal" className={KIND_ITEM}>
+        Normal
+      </ToggleGroupItem>
+      <ToggleGroupItem value="slow" className={KIND_ITEM}>
+        Slow practice
+      </ToggleGroupItem>
+    </ToggleGroup>
   );
 }
 
-/** Pick the session new solves go into, and manage sessions: rename, change puzzle, add, delete. */
+/** The small tag a slow practice session carries in lists. */
+export function SlowTag({ className }: { className?: string }) {
+  return <span className={cn("rounded-sm bg-learning px-1 text-xs font-medium text-learning-foreground", className)}>Slow</span>;
+}
+
+/** Pick the session new solves go into, and manage sessions: rename, change event, add, delete. */
 export function SessionPicker() {
   const data = useTimerData();
   const [open, setOpen] = useState(false);
@@ -52,13 +66,15 @@ export function SessionPicker() {
       <Select items={items} value={data.current} onValueChange={(v) => v && setCurrentSession(v as string)}>
         <SelectTrigger size="sm" className="min-w-28" aria-label="Session">
           <SelectValue />
-          <span className="text-muted-foreground">{TIMER_PUZZLE_NAMES[sessionPuzzle(current)]}</span>
+          {current?.slow && <SlowTag />}
+          <span className="text-muted-foreground">{eventName(sessionEvent(current))}</span>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false} align="start" className="w-auto min-w-(--anchor-width)">
           {data.sessions.map((s) => (
             <SelectItem key={s.id} value={s.id}>
               {s.name}
-              <span className="ml-auto pl-4 text-muted-foreground">{TIMER_PUZZLE_NAMES[sessionPuzzle(s)]}</span>
+              {s.slow && <SlowTag />}
+              <span className="ml-auto pl-4 text-muted-foreground">{eventName(sessionEvent(s))}</span>
             </SelectItem>
           ))}
         </SelectContent>
@@ -97,21 +113,26 @@ function CurrentSession({ session }: { session: Session }) {
       </label>
       <div className="flex gap-2">
         <Input id="session-rename" value={name} onChange={(e) => setName(e.target.value)} onBlur={save} aria-label="Session name" />
-        <PuzzleSelect value={sessionPuzzle(session)} onChange={(p) => setSessionPuzzle(session.id, p)} />
+        <EventSelect value={sessionEvent(session)} onChange={(e) => setSessionEvent(session.id, e)} />
       </div>
+      {EVENTS[sessionEvent(session)].note && <p className="text-xs text-muted-foreground">{EVENTS[sessionEvent(session)].note}</p>}
+      <KindToggle slow={!!session.slow} onChange={(slow) => setSessionSlow(session.id, slow ? (session.slow ?? DEFAULT_SLOW) : undefined)} />
+      {session.slow && <p className="text-xs text-muted-foreground">A metronome and pause tracking show beside the clock. Its solves stay in this session.</p>}
     </form>
   );
 }
 
 function NewSession({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
-  const [puzzle, setPuzzle] = useState<TimerPuzzle>("3x3");
+  const [event, setEvent] = useState<TimerEvent>("3x3");
+  const [slow, setSlow] = useState(false);
   function create(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
-    addSession(trimmed, puzzle);
+    addSession(trimmed, event, slow ? DEFAULT_SLOW : undefined);
     setName("");
+    setSlow(false);
     onDone();
     toast(`Started ${trimmed}`);
   }
@@ -121,9 +142,10 @@ function NewSession({ onDone }: { onDone: () => void }) {
         New session
       </label>
       <div className="flex gap-2">
-        <Input id="session-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="One-handed, practice…" />
-        <PuzzleSelect value={puzzle} onChange={setPuzzle} />
+        <Input id="session-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Main, practice…" />
+        <EventSelect value={event} onChange={setEvent} />
       </div>
+      <KindToggle slow={slow} onChange={setSlow} />
       <Button type="submit" size="sm" className="self-start" disabled={!name.trim()}>
         Start
       </Button>
@@ -162,8 +184,9 @@ function SessionList() {
               >
                 {s.name}
               </button>
+              {s.slow && <SlowTag className="shrink-0" />}
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {TIMER_PUZZLE_NAMES[sessionPuzzle(s)]} · {count} {count === 1 ? "solve" : "solves"}
+                {eventName(sessionEvent(s))} · {count} {count === 1 ? "solve" : "solves"}
               </span>
               <Button
                 variant={asking ? "destructive" : "ghost"}

@@ -1,0 +1,33 @@
+<?xml version='1.0' standalone='no'?>
+<svg version='1.1' xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='-0.9 -0.9 1.8 1.8'>
+<polygon fill='#000000' stroke='#000000' stroke-width='0.03' stroke-linejoin='round' points='-0.2692,-0.2692 0.2692,-0.2692 0.2692,0.2692 -0.2692,0.2692'/>
+<polygon fill='#000000' stroke='#000000' stroke-width='0.03' stroke-linejoin='round' points='-0.2692,0.3015 0.2692,0.3015 0.2692,0.84 -0.2692,0.84'/>
+<polygon fill='#000000' stroke='#000000' stroke-width='0.03' stroke-linejoin='round' points='0.2692,-0.3015 -0.2692,-0.3015 -0.2692,-0.84 0.2692,-0.84'/>
+<polygon fill='#000000' stroke='#000000' stroke-width='0.03' stroke-linejoin='round' points='0.3015,0.2692 0.3015,-0.2692 0.84,-0.2692 0.84,0.2692'/>
+<polygon fill='#000000' stroke='#000000' stroke-width='0.03' stroke-linejoin='round' points='-0.3015,-0.2692 -0.3015,0.2692 -0.84,0.2692 -0.84,-0.2692'/>
+<polygon fill='#404040' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0,-0.2369 0.2369,0 0,0.2369 -0.2369,0'/>
+<polygon fill='#FFA100' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,-0.2585 -0.0215,-0.2585 -0.2585,-0.0215'/>
+<polygon fill='#FFA100' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,-0.2585 0.2585,-0.0215 0.0215,-0.2585'/>
+<polygon fill='#FFFFFF' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,0.2585 0.0215,0.2585 0.2585,0.0215'/>
+<polygon fill='#FEFE00' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,0.2585 -0.2585,0.0215 -0.0215,0.2585'/>
+<polygon fill='#404040' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.3338,0 -0.5708,0.2369 -0.8077,0 -0.5708,-0.2369'/>
+<polygon fill='#00D800' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.3123,-0.2585 -0.3123,-0.0215 -0.5492,-0.2585'/>
+<polygon fill='#EE0000' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.3123,0.2585 -0.5492,0.2585 -0.3123,0.0215'/>
+<polygon fill='#FEFE00' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.8292,0.2585 -0.8292,0.0215 -0.5923,0.2585'/>
+<polygon fill='#FEFE00' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.8292,-0.2585 -0.5923,-0.2585 -0.8292,-0.0215'/>
+<polygon fill='#404040' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0,0.3338 0.2369,0.5708 0,0.8077 -0.2369,0.5708'/>
+<polygon fill='#00D800' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,0.3123 -0.0215,0.3123 -0.2585,0.5492'/>
+<polygon fill='#00D800' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,0.3123 0.2585,0.5492 0.0215,0.3123'/>
+<polygon fill='#EE0000' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,0.8292 0.0215,0.8292 0.2585,0.5923'/>
+<polygon fill='#EE0000' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,0.8292 -0.2585,0.5923 -0.0215,0.8292'/>
+<polygon fill='#404040' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.3338,0 0.5708,-0.2369 0.8077,0 0.5708,0.2369'/>
+<polygon fill='#EE0000' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.3123,0.2585 0.3123,0.0215 0.5492,0.2585'/>
+<polygon fill='#00D800' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.3123,-0.2585 0.5492,-0.2585 0.3123,-0.0215'/>
+<polygon fill='#FFFFFF' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.8292,-0.2585 0.8292,-0.0215 0.5923,-0.2585'/>
+<polygon fill='#FFFFFF' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.8292,0.2585 0.5923,0.2585 0.8292,0.0215'/>
+<polygon fill='#404040' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0,-0.3338 -0.2369,-0.5708 0,-0.8077 0.2369,-0.5708'/>
+<polygon fill='#FFFFFF' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,-0.3123 0.0215,-0.3123 0.2585,-0.5492'/>
+<polygon fill='#FEFE00' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,-0.3123 -0.2585,-0.5492 -0.0215,-0.3123'/>
+<polygon fill='#FFA100' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='-0.2585,-0.8292 -0.0215,-0.8292 -0.2585,-0.5923'/>
+<polygon fill='#FFA100' stroke='#000000' stroke-width='0.012' stroke-linejoin='round' points='0.2585,-0.8292 0.2585,-0.5923 0.0215,-0.8292'/>
+</svg>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { StackmatDecoder, encodePacket, parsePacket, type StackmatPacket } from "./stackmat";
+import { StackmatDecoder, encodePacket, parsePacket, readMat, type MatReading, type StackmatPacket, type StackmatStatus } from "./stackmat";
 
 /** A packet stream as a sound card would record it: serial bits, AC coupled, with noise. */
 function signal(packets: number[][], { rate = 44100, invert = false, gapBits = 15, noise = 0.02, amp = 0.6 } = {}) {
@@ -48,11 +48,11 @@ describe("parsePacket", () => {
     expect(parsePacket(encodePacket("S", 9870, 5))).toEqual({ status: "S", ms: 9870 });
   });
 
-  test("rejects a bad checksum or status", () => {
+  test("rejects a bad checksum, keeps the time of an unknown status", () => {
     const bytes = encodePacket("S", 12345);
     bytes[7]++;
     expect(parsePacket(bytes)).toBeNull();
-    expect(parsePacket(encodePacket("S", 12345).map((b, i) => (i === 0 ? 0x5a : b)))).toBeNull();
+    expect(parsePacket(encodePacket("S", 12345).map((b, i) => (i === 0 ? 0x5a : b)))).toEqual({ status: "?", ms: 12345 });
   });
 });
 
@@ -90,5 +90,79 @@ describe("StackmatDecoder", () => {
   test("silence and noise give nothing", () => {
     const noise = new Float32Array(44100).map((_, i) => Math.sin(i * 12.9898) * 0.003);
     expect(decode(noise)).toEqual([]);
+  });
+});
+
+describe("readMat", () => {
+  /** Play packets 100 ms apart; returns the solves recorded and how many times the clock started. */
+  function play(packets: [StackmatStatus, number][]) {
+    let reading: MatReading | null = null;
+    let running = false;
+    let starts = 0;
+    const solves: number[] = [];
+    packets.forEach(([status, ms], i) => {
+      const r = readMat(reading, { status, ms }, i * 100, running);
+      reading = r.reading;
+      if (r.event === "running" && !running) starts++;
+      if (r.event === "stopped") solves.push(ms);
+      running = r.event === "running";
+    });
+    return { solves, starts, running };
+  }
+  const start: [StackmatStatus, number][] = [["I", 0], ["C", 0], ["A", 0], [" ", 50], [" ", 150], [" ", 250]];
+
+  for (const status of ["S", "I", "C", "L", " ", "?"] as StackmatStatus[]) {
+    test(`records one solve when the stopped mat sends "${status}"`, () => {
+      const stopped = Array(10).fill([status, 312]) as [StackmatStatus, number][];
+      expect(play([...start, ...stopped, ["I", 0]])).toEqual({ solves: [312], starts: 1, running: false });
+    });
+  }
+
+  test("a reset to zero records nothing", () => {
+    expect(play([...start, ["I", 0], ["I", 0]])).toEqual({ solves: [], starts: 1, running: false });
+  });
+
+  test("one repeated packet doesn't stop the clock", () => {
+    expect(play([...start, [" ", 250], [" ", 450]])).toEqual({ solves: [], starts: 1, running: true });
+  });
+
+  test("connecting to a mat that shows an old time records nothing", () => {
+    expect(play(Array(8).fill([" ", 9000]))).toEqual({ solves: [], starts: 0, running: false });
+  });
+});
+
+describe("a stopped mat left alone", () => {
+  /** Feed packets through the decoder and readMat, 100 ms apart; returns the solves recorded. */
+  function solvesFrom(packets: number[][]) {
+    let reading: MatReading | null = null;
+    let running = false;
+    const solves: number[] = [];
+    decode(signal(packets)).forEach((p, i) => {
+      const r = readMat(reading, p, i * 100, running);
+      reading = r.reading;
+      if (r.event === "stopped") solves.push(p.ms);
+      running = r.event === "running";
+    });
+    return solves;
+  }
+  const solve = [encodePacket("I", 0), encodePacket("A", 0), encodePacket(" ", 100), encodePacket(" ", 200), encodePacket("S", 12345)];
+  const still = encodePacket("S", 12345);
+
+  test("a packet that lost its status byte isn't a new solve", () => {
+    expect(solvesFrom([...solve, still, still.slice(1), still, still.slice(1), still])).toEqual([12345]);
+  });
+
+  test("the same time in hundredths and thousandths isn't a new solve", () => {
+    const short = encodePacket("I", 12345, 5);
+    const long = encodePacket("I", 12345);
+    expect(solvesFrom([...solve, short, long, short, long, long])).toEqual([12345]);
+  });
+
+  test("the next solve still counts, even with the same time", () => {
+    expect(solvesFrom([...solve, still, ...solve, still])).toEqual([12345, 12345]);
+  });
+
+  test("the next solve counts when the reset was missed", () => {
+    expect(solvesFrom([...solve, still, encodePacket(" ", 300), encodePacket(" ", 400), encodePacket("S", 15000)])).toEqual([12345, 15000]);
   });
 });

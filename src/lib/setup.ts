@@ -4,7 +4,7 @@ import { keepsOrientation } from "./cube";
 import { CFOP_SETS, isCfopSet } from "./cfop-sets";
 import { megaWithoutRotations } from "./megaminx";
 import { faceTurnsOnly, invertAlg, moveCount, parseAlg, simplifyAlg, withoutRotations } from "./notation";
-import { CUBE_SIZE, setsOf, type AlgSet } from "./puzzles";
+import { CUBE_SIZE, isBlindPuzzle, notationOf, setsOf, type AlgSet } from "./puzzles";
 
 type Random = () => number;
 
@@ -40,6 +40,9 @@ function clean(target: Alg, raw: string): string {
   if (target.puzzle === "3x3" || target.puzzle === "2x2") return faceTurnsOnly(raw);
   if (target.puzzle === "megaminx") return simplifyAlg(megaWithoutRotations(raw), "megaminx");
   if (target.puzzle === "sq1") return simplifyAlg(raw, "sq1");
+  // Turning the whole skewb first or last changes how you hold the case, not the case.
+  if (notationOf(target.set) === "thirds") return simplifyAlg(raw, "thirds").replace(/^(y[2']? ?)+|( ?y[2']?)+$/g, "");
+  if (target.puzzle === "3x3-bld") return simplifyAlg(raw);
   return simplifyAlg(withoutRotations(raw));
 }
 
@@ -69,9 +72,11 @@ function noiseFor(target: Alg): string[] {
       case "solved": return [];
     }
   }
+  // CLL and EG are other ways to finish, not later steps.
+  if (target.set === "2x2-OLL") return bank("2x2-PBL");
   const sets = setsOf(target.puzzle);
   const later = sets.slice(sets.indexOf(target.set) + 1).flatMap(bank);
-  if (target.puzzle === "3x3" || target.puzzle === "2x2" || target.puzzle === "megaminx" || target.puzzle === "sq1") return later;
+  if (notationOf(target.set) !== "cube" || target.puzzle === "3x3" || target.puzzle === "2x2") return later;
   return [...later, ...[...bank("OLL"), ...bank("PLL")].map(faceTurnsOnly)];
 }
 
@@ -123,11 +128,13 @@ function fromPair(target: Alg, main: string, random: Random): string | null {
  */
 export function makeSetup(target: Alg, main: string, random: Random = Math.random): string {
   const engine = engineFor(target);
-  const auf = () => pick(engine.before, random);
+  // A skewb's turns before are of the whole puzzle, which a setup can't show.
+  const auf = () => (target.puzzle === "skewb" ? "" : pick(engine.before, random));
   const undoOther = () => undo(target, otherAlg(target, main, random));
   const attempts: (() => string | null)[] = [];
   if (endsSolved(target)) {
-    attempts.push(() => fromPair(target, main, random));
+    // Two blind algorithms that make a third are too rare to find by chance.
+    if (!isBlindPuzzle(target.puzzle) && target.puzzle !== "skewb") attempts.push(() => fromPair(target, main, random));
   } else {
     const noise = noiseFor(target);
     if (noise.length) attempts.push(() => `${auf()} ${pick(noise, random)} ${auf()} ${undoOther()} ${auf()}`);

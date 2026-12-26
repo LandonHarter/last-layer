@@ -11,15 +11,22 @@ export type Move = {
  * The megaminx is the one puzzle whose faces turn in fifths, so its moves
  * parse differently. The Square-1 writes (a,b) for turns of its two layers and
  * / for the slice; as moves, (a,b) is U by a twelfths then D by b, and / is "/".
+ * The pyraminx, skewb and FTO turn in thirds, so a turn is only ever R or R'.
  */
-export type Notation = "cube" | "megaminx" | "sq1";
+export type Notation = "cube" | "megaminx" | "sq1" | "thirds";
 
 // Cubes: outer, wide (Rw, 3Rw, r), inner slice (2R), slice and rotation moves.
 const CUBE_RE = /^(\d?[RLUDFBrludfb]w|\d?[RLUDFB]|[rludfbMESxyz])(2|')?$/;
 // Megaminx: R2 is two fifths clockwise and R2' two fifths back, so "2'" is its own suffix.
 const MEGA_RE = /^(DBR|DBL|BR|BL|DR|DL|[URFLDB]|y)(2'|2|')?$/;
 
-const ORDER: Record<Notation, number> = { cube: 4, megaminx: 5, sq1: 12 };
+// Pyraminx (tips in lower case), skewb and FTO. y turns the whole puzzle a quarter (skewb).
+const THIRDS_RE = /^(BR|BL|[URFLDB]|[ulrb]|y)(2'|2|')?$/;
+
+const ORDER: Record<Notation, number> = { cube: 4, megaminx: 5, sq1: 12, thirds: 3 };
+/** Turns that bring a move back to the start. */
+const orderOf = (base: string, notation: Notation) => (notation === "thirds" && base === "y" ? 4 : ORDER[notation]);
+const MOVE_RE: Record<Exclude<Notation, "sq1">, RegExp> = { cube: CUBE_RE, megaminx: MEGA_RE, thirds: THIRDS_RE };
 
 /** Moves as written, one per token, with brackets dropped. */
 export function tokens(alg: string): string[] {
@@ -32,12 +39,12 @@ export function parseAlg(alg: string, notation: Notation = "cube"): Move[] {
       m === "/" ? [{ base: "/", turns: 1 }] : [{ base: "U", turns: ((m.top % 12) + 12) % 12 }, { base: "D", turns: ((m.bottom % 12) + 12) % 12 }],
     );
   }
-  const order = ORDER[notation];
   return tokens(alg).map((token) => {
     // Tolerate "2'" and "'2" which some sources use for a cube half turn.
     const normalized = notation === "cube" ? token.replace(/2'|'2/, "2") : token;
-    const match = (notation === "cube" ? CUBE_RE : MEGA_RE).exec(normalized);
+    const match = MOVE_RE[notation].exec(normalized);
     if (!match) throw new Error(`Unknown move "${token}" in "${alg}"`);
+    const order = orderOf(match[1], notation);
     const suffix = match[2] ?? "";
     const turns = suffix === "2" ? 2 : suffix === "2'" ? order - 2 : suffix === "'" ? order - 1 : 1;
     return { base: match[1], turns };
@@ -45,10 +52,10 @@ export function parseAlg(alg: string, notation: Notation = "cube"): Move[] {
 }
 
 export function formatMove({ base, turns }: Move, notation: Notation = "cube"): string {
-  const order = ORDER[notation];
+  const order = orderOf(base, notation);
   if (turns === 1) return base;
-  if (turns === 2) return `${base}2`;
   if (turns === order - 1) return `${base}'`;
+  if (turns === 2) return `${base}2`;
   return `${base}2'`;
 }
 
@@ -61,11 +68,10 @@ export function formatAlg(moves: Move[], notation: Notation = "cube"): string {
 
 export function invertAlg(alg: string, notation: Notation = "cube"): string {
   if (notation === "sq1") return invertSq1(alg);
-  const order = ORDER[notation];
   return formatAlg(
     parseAlg(alg, notation)
       .reverse()
-      .map((m) => ({ base: m.base, turns: order - m.turns })),
+      .map((m) => ({ base: m.base, turns: orderOf(m.base, notation) - m.turns })),
     notation,
   );
 }
@@ -78,12 +84,11 @@ export function splitMoves(alg: string): string[] {
 /** Merge neighbouring turns of the same layer: "U U2" → "U'", "R R'" → "". */
 export function simplifyAlg(alg: string, notation: Notation = "cube"): string {
   if (notation === "sq1") return simplifySq1(alg);
-  const order = ORDER[notation];
   const out: Move[] = [];
   for (const move of parseAlg(alg, notation)) {
     const last = out.at(-1);
     if (last && last.base === move.base) {
-      const turns = (last.turns + move.turns) % order;
+      const turns = (last.turns + move.turns) % orderOf(move.base, notation);
       if (turns === 0) out.pop();
       else last.turns = turns;
     } else {
@@ -122,6 +127,9 @@ const MIRRORS: Record<"M" | "FR", Record<string, [string, boolean]>> = {
   },
 };
 
+// Pyraminx, skewb and FTO: left for right, every turn reversed.
+const THIRDS_MIRROR: Record<string, string> = { R: "L", L: "R", BR: "BL", BL: "BR", r: "l", l: "r" };
+
 // Megaminx: left for right, every turn reversed.
 const MEGA_MIRROR: Record<string, string> = {
   U: "U", F: "F", D: "D", B: "B", R: "L", L: "R", BR: "BL", BL: "BR", DR: "DL", DL: "DR", DBR: "DBL", DBL: "DBR", y: "y",
@@ -129,6 +137,9 @@ const MEGA_MIRROR: Record<string, string> = {
 
 export function mirrorAlg(alg: string, plane: "M" | "FR", notation: Notation = "cube"): string {
   if (notation === "sq1") return mirrorSq1(alg);
+  if (notation === "thirds") {
+    return formatAlg(parseAlg(alg, notation).map(({ base, turns }) => ({ base: THIRDS_MIRROR[base] ?? base, turns: orderOf(base, notation) - turns })), notation);
+  }
   if (notation === "megaminx") {
     return formatAlg(parseAlg(alg, notation).map(({ base, turns }) => ({ base: MEGA_MIRROR[base], turns: 5 - turns })), notation);
   }

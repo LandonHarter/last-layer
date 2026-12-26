@@ -9,14 +9,17 @@ import { SLOT_INFO } from "@/lib/f2l-slot";
 import { GroupBarChart, HistogramChart, Legend, QQChart, TrendChart, type Fit, type GroupBar, type TrendLine } from "@/components/analyze/charts";
 import { AlgSpeedSection } from "@/components/analyze/alg-speed";
 import { DailySection } from "@/components/analyze/daily";
+import { MemoSection, MultiSection } from "@/components/analyze/events";
 import { PracticeSection } from "@/components/analyze/practice";
 import { SessionCompare } from "@/components/analyze/session-compare";
+import { SlowPracticeSection } from "@/components/analyze/slow-practice";
 import { ChancesTest, CompareTest, NormalityTest, Panel, TrendTest, type Sample } from "@/components/analyze/tests";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { setStoredMode, useStoredMode, type Mode } from "@/lib/mode";
-import { effectiveMs, formatMs, formatSolve, importTimerData, useDrillLog, useTimerData, type DrillAttempt, type Solve } from "@/lib/solves";
+import type { ResultUnit } from "@/lib/events";
+import { effectiveMs, formatMs, formatSolve, formatValue, importTimerData, sessionUnit, useDrillLog, useTimerData, type DrillAttempt, type Solve } from "@/lib/solves";
 import {
   bestAverage,
   best as bestOf,
@@ -88,8 +91,6 @@ function orderFor(dim: string, values: string[], samples: Sample[]): string[] {
   for (const s of samples) if (!first.has(s.groups[dim])) first.set(s.groups[dim], s.at);
   return [...values].sort((a, b) => (first.get(a) ?? 0) - (first.get(b) ?? 0));
 }
-
-const seconds = (ms: number) => formatMs(ms);
 
 const NOT_SET = "Not set";
 const caseName = (id: string | undefined) => (id ? (ALGS_BY_ID.get(id)?.name ?? id) : NOT_SET);
@@ -206,12 +207,16 @@ function TimerAnalysis() {
     return ids.length ? ids : data.sessions.slice(0, 1).map((s) => s.id);
   }, [picked, sessionName, data.sessions]);
   const inSessions = useMemo(() => new Set(selected), [selected]);
+  // Times, move counts and multi-blind points don't mix in one chart: times win, and the rest are looked at alone.
+  const unitOf = useMemo(() => new Map(data.sessions.map((s) => [s.id, sessionUnit(s)])), [data.sessions]);
+  const units = useMemo(() => new Set(selected.map((id) => unitOf.get(id) ?? "time")), [selected, unitOf]);
+  const unit: ResultUnit = units.has("time") ? "time" : units.has("moves") ? "moves" : "multi";
   const solves = useMemo(() => {
     const picked = data.solves
-      .filter((s) => inSessions.has(s.session) && (oll === "all" || s.oll === oll) && (pll === "all" || s.pll === pll))
+      .filter((s) => inSessions.has(s.session) && (unitOf.get(s.session) ?? "time") === unit && (oll === "all" || s.oll === oll) && (pll === "all" || s.pll === pll))
       .sort((a, b) => a.at - b.at);
     return inRange(picked, range);
-  }, [data.solves, inSessions, oll, pll, range]);
+  }, [data.solves, inSessions, unitOf, unit, oll, pll, range]);
   // Session comparison ignores the session filter; a "Latest N" range applies to each session.
   const compareSolves = useMemo(() => {
     const picked = data.solves.filter((s) => (oll === "all" || s.oll === oll) && (pll === "all" || s.pll === pll)).sort((a, b) => a.at - b.at);
@@ -254,9 +259,10 @@ function TimerAnalysis() {
   if (!data.solves.length) return <Empty text="No solves yet. Time a few and they'll show up here." href="/timer" action="Open the Timer" />;
 
   const excluded = samples.filter((s) => s.excluded).length;
-  // Dailies are per puzzle, so with several sessions picked show the first one.
+  // Dailies are per event, so with several sessions picked show the first one.
   const dailySession = selected[0] ?? data.current;
-  const sessionItems = data.sessions.map((s) => ({ value: s.id, label: s.name }));
+  // Slow practice sessions say so, since their times aren't comparable with normal ones.
+  const sessionItems = data.sessions.map((s) => ({ value: s.id, label: s.slow ? `${s.name} (slow)` : s.name }));
   const sessionsLabel = selected.length === 1 ? (sessionName.get(selected[0]) ?? "this session") : selected.length === data.sessions.length ? "all sessions" : `${selected.length} sessions`;
 
   return (
@@ -272,15 +278,24 @@ function TimerAnalysis() {
         <FilterSelect label="Range" value={range} items={RANGES} onChange={setRange} />
         <FilterSelect label="Outliers" value={outliers} items={OUTLIERS} onChange={setOutliers} className="min-w-52" />
       </FilterBar>
-      {data.solves.some((s) => s.daily) && (
+      {units.size > 1 && (
+        <p className="text-sm text-muted-foreground">
+          {unit === "time" ? "Fewest moves and multi-blind sessions aren't measured in time, so they're left out below." : "Multi-blind sessions are left out below."} Pick one on its own to see it.
+        </p>
+      )}
+      {unit === "time" && data.solves.some((s) => s.daily) && (
         <DailySection solves={data.solves} session={dailySession} sessionName={sessionName.get(dailySession) ?? "this session"} />
       )}
       <PracticeSection solves={practiceSolves} sessionName={sessionsLabel} />
+      <SlowPracticeSection solves={practiceSolves} sessions={data.sessions} />
       <AlgSpeedSection solves={solves} />
+      <MemoSection solves={solves} />
       {samples.length === 0 ? (
         <p className="text-base text-muted-foreground">Nothing in this range. Try All time or another session.</p>
+      ) : unit === "multi" ? (
+        <MultiSection solves={solves} />
       ) : (
-        <Analysis samples={samples} kind="timer" dimensions={["Session", "OLL", "PLL", "Time of day", "Weekday", "Month"]} />
+        <Analysis samples={samples} kind="timer" unit={unit} dimensions={["Session", "OLL", "PLL", "Time of day", "Weekday", "Month"]} />
       )}
       {data.sessions.length >= 2 && (
         <section aria-labelledby="compare-sessions" className="flex flex-col gap-4">
@@ -388,7 +403,9 @@ const LINE_STYLES = [
   { stroke: "stroke-chart-4", swatch: "bg-chart-4" },
 ];
 
-function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "timer" | "drill"; dimensions: string[] }) {
+function Analysis({ samples, kind, unit: measuredIn = "time", dimensions }: { samples: Sample[]; kind: "timer" | "drill"; unit?: ResultUnit; dimensions: string[] }) {
+  const moves = measuredIn === "moves";
+  const seconds = (v: number | null | undefined) => formatValue(v, measuredIn);
   const timer = kind === "timer";
   const unit = timer ? "solves" : "answers";
   const windows = timer ? TIMER_WINDOWS : DRILL_WINDOWS;
@@ -462,7 +479,7 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
 
   return (
     <div className="flex flex-col gap-10">
-      <Summary samples={samples} finite={finite} timer={timer} />
+      <Summary samples={samples} finite={finite} timer={timer} format={seconds} />
 
       <section aria-labelledby="over-time" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -515,7 +532,7 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
             xMode={xMode}
             logY={logY}
             valueFormat={seconds}
-            label={timer ? "Solve times over time, in seconds" : "Answer times over time, in seconds"}
+            label={moves ? "Results over time, in moves" : timer ? "Solve times over time, in seconds" : "Answer times over time, in seconds"}
           />
         </div>
         {accuracyLine && (
@@ -544,7 +561,7 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
         </h2>
         <div className="grid gap-4 lg:grid-cols-2">
           <Panel
-            title="How your times spread"
+            title={moves ? "How your results spread" : "How your times spread"}
             controls={
               <ToggleGroup value={[fit]} onValueChange={(v) => v[0] && setFit(v[0] as Fit)} variant="outline" size="sm" spacing={0} aria-label="Fitted curve">
                 <ToggleGroupItem value="normal" className={TOGGLE_ITEM}>
@@ -583,9 +600,9 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
         </h2>
         <div className="grid gap-4 lg:grid-cols-2">
           <NormalityTest values={finite} log={logQQ} onLogChange={setLogQQ} format={seconds} />
-          <TrendTest samples={samples} format={seconds} unit={unit} />
-          <CompareTest samples={samples} dimensions={dimensions} format={seconds} unit={unit} />
-          <ChancesTest pool={kept.map((s) => s.value)} format={seconds} averages={timer} />
+          <TrendTest samples={samples} suffix={moves ? " moves" : " s"} format={seconds} unit={unit} />
+          <CompareTest samples={samples} suffix={moves ? " moves" : " s"} dimensions={dimensions} format={seconds} unit={unit} />
+          <ChancesTest pool={kept.map((s) => s.value)} format={seconds} averages={timer} moves={moves} />
         </div>
       </section>
 
@@ -610,7 +627,7 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
         </div>
         <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
           <p className="mb-2 text-sm text-muted-foreground">
-            {measure === "accuracy" && !timer ? "Share you got in each group" : "Mean time in each group"}, with a 95% interval. Wide whiskers mean too few to be sure.
+            {measure === "accuracy" && !timer ? "Share you got in each group" : moves ? "Mean moves in each group" : "Mean time in each group"}, with a 95% interval. Wide whiskers mean too few to be sure.
           </p>
           <GroupBarChart
             groups={groups}
@@ -626,7 +643,7 @@ function Analysis({ samples, kind, dimensions }: { samples: Sample[]; kind: "tim
   );
 }
 
-function Summary({ samples, finite, timer }: { samples: Sample[]; finite: number[]; timer: boolean }) {
+function Summary({ samples, finite, timer, format: formatMs }: { samples: Sample[]; finite: number[]; timer: boolean; format: (v: number | null | undefined) => string }) {
   const kept = samples.filter((s) => !s.excluded);
   const values = kept.map((s) => s.value);
   const dnfs = values.length - finite.length;
@@ -728,13 +745,16 @@ function SolveTable({ solves, samples, sessionName }: { solves: Solve[]; samples
   const current = Math.min(page, pages - 1);
 
   function exportCsv() {
-    const header = ["n", "time_s", "penalty", "raw_ms", "finished", "session", "oll", "pll", "outlier", "scramble"];
+    // Named for what the numbers are, so a column of moves never reads as seconds.
+    const column = solves.some((s) => s.cubesTried !== undefined) ? "result" : solves.some((s) => s.moveCount !== undefined) ? "moves" : "time_s";
+    const header = ["n", column, "penalty", "raw_ms", "memo_ms", "finished", "session", "oll", "pll", "outlier", "scramble"];
     const lines = solves.map((s, i) =>
       [
         i + 1,
-        Number.isFinite(samples[i].value) ? samples[i].value / 1000 : "DNF",
+        s.cubesTried !== undefined ? formatSolve(s) : Number.isFinite(samples[i].value) ? samples[i].value / 1000 : "DNF",
         s.penalty,
         s.ms,
+        s.memoMs ?? "",
         new Date(s.at).toISOString(),
         sessionName.get(s.session) ?? "",
         s.oll ? caseName(s.oll) : "",
@@ -813,7 +833,7 @@ function SolveTable({ solves, samples, sessionName }: { solves: Solve[]; samples
             <thead>
               <tr className="border-b border-border text-left text-muted-foreground">
                 <th scope="col" className="px-4 py-2 font-medium">#</th>
-                <th scope="col" className="px-4 py-2 font-medium">Time</th>
+                <th scope="col" className="px-4 py-2 font-medium">Result</th>
                 <th scope="col" className="px-4 py-2 font-medium">Finished</th>
                 <th scope="col" className="px-4 py-2 font-medium">Session</th>
                 <th scope="col" className="px-4 py-2 font-medium">OLL</th>

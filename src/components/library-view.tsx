@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { SearchIcon, XIcon } from "lucide-react";
 import { algsOf, F2L_SLOT_ALGS, GROUPS, SET_TITLES, slotSiblings, type Alg, type AlgSet } from "@/data/algs";
 import { AlgCard } from "@/components/algs/alg-card";
+import { HandsToggle } from "@/components/hands-toggle";
 import { PuzzleSelect } from "@/components/puzzle-select";
 import { SetSelect } from "@/components/set-select";
 import { Button } from "@/components/ui/button";
@@ -207,6 +208,7 @@ export function LibraryView({ initial = DEFAULT_FILTERS, syncUrl = false }: { in
           </div>
           {/* Phones keep the bar to two rows: these scroll sideways under the search. */}
           <div className="-mx-4 flex w-[calc(100%+2rem)] items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden *:shrink-0 sm:contents">
+            {puzzle === "3x3" && <HandsToggle size="lg" />}
             {sets.length > 6 ? <SetSelect puzzle={puzzle} value={set} all onChange={(v) => { setSet(v); setGroup("all"); }} /> : <ToggleGroup
               value={[set]}
               onValueChange={(v) => {

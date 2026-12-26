@@ -33,6 +33,9 @@ import {
 } from "@/lib/learn";
 import { countUnit, moveCount } from "@/lib/notation";
 import { allAlgs, entryFor, getProgress, mainAlg, recordAttempt, setMain, setStatus, useProgress, type Progress } from "@/lib/progress";
+import { HandsToggle, OneHandTag } from "@/components/hands-toggle";
+import { oneHandedOn, useOneHanded } from "@/lib/hands";
+import { suitsOneHand } from "@/lib/one-handed";
 import { makeSetup } from "@/lib/setup";
 import { logDrillAttempt } from "@/lib/solves";
 import { setPuzzle, usePuzzle } from "@/lib/puzzle-choice";
@@ -394,7 +397,8 @@ function Step({
   const progress = useProgress();
   const stage = learnCase(data, alg.id).stage;
   const entry = entryFor(progress, alg.id);
-  const main = mainAlg(alg, entry);
+  const oh = useOneHanded(alg.puzzle);
+  const main = mainAlg(alg, entry, oh);
 
   let body: React.ReactNode;
   if (task.kind === "recall") body = <RecallStep alg={alg} main={main} streak={learnCase(data, alg.id).streak} onNext={() => onNext(alg.id)} />;
@@ -443,7 +447,7 @@ function MainPicker({ alg, main, options }: { alg: Alg; main: string; options: s
         value={main}
         onValueChange={(v) => {
           if (!v || v === main) return;
-          setMain(alg.id, v);
+          setMain(alg.id, v, oneHandedOn(alg.puzzle));
           setCase(alg.id, { stage: "study", streak: 0 });
           toast("Switched algorithm", { description: "Learn the new one chunk by chunk, then recall it again." });
         }}
@@ -514,13 +518,14 @@ function ChunkedAlg({
 
 function PickStep({ alg, progress }: { alg: Alg; progress: Progress }) {
   const entry = entryFor(progress, alg.id);
-  const main = mainAlg(alg, entry);
+  const oh = useOneHanded(alg.puzzle);
+  const main = mainAlg(alg, entry, oh);
   const options = allAlgs(alg, entry);
   const fewest = Math.min(...options.map(moveCount));
   const [trying, setTrying] = useState<{ alg: string; setup: string } | null>(null);
 
   function choose(a: string) {
-    setMain(alg.id, a);
+    setMain(alg.id, a, oh);
     setCase(alg.id, { stage: "study" });
   }
 
@@ -541,10 +546,11 @@ function PickStep({ alg, progress }: { alg: Alg; progress: Progress }) {
             <li key={a} className={cn("flex flex-col gap-3 rounded-xl border p-4", a === main ? "border-primary" : "border-border")}>
               <ChunkedAlg chunks={chunkAlg(a, notationOf(alg.set))} className="text-[0.95rem]" />
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {a === main && entry.main && <span className="font-semibold text-primary">Your algorithm</span>}
+                {a === main && (oh ? entry.mainOh : entry.main) && <span className="font-semibold text-primary">Your algorithm</span>}
                 {a === alg.algs[0] && <span className="font-semibold text-foreground">Default</span>}
                 {entry.custom?.includes(a) && <span className="font-semibold text-foreground">Yours</span>}
                 {moveCount(a) === fewest && options.length > 1 && <span className="font-semibold text-foreground">Fewest {countUnit(a, 2)}</span>}
+                {alg.puzzle === "3x3" && suitsOneHand(a) && <OneHandTag />}
                 {tags.map((t) => (
                   <span key={t}>{t}</span>
                 ))}
@@ -560,7 +566,7 @@ function PickStep({ alg, progress }: { alg: Alg; progress: Progress }) {
                   Learn this one
                 </Button>
                 {a !== main && (
-                  <Button size="sm" variant="outline" onClick={() => setMain(alg.id, a)}>
+                  <Button size="sm" variant="outline" onClick={() => setMain(alg.id, a, oh)}>
                     Make it yours
                   </Button>
                 )}
@@ -619,7 +625,7 @@ function StudyStep({ alg, main, progress, batch, onDone }: { alg: Alg; main: str
   const [setup, reroll] = useSetup(alg, main);
   const tips = useMemo(() => {
     const learned = new Set(ALGS.filter((a) => entryFor(progress, a.id).status === "learned").map((a) => a.id));
-    return memoryTips(alg, main, (a) => mainAlg(a, entryFor(progress, a.id)), learned, new Set(batch));
+    return memoryTips(alg, main, (a) => mainAlg(a, entryFor(progress, a.id), oneHandedOn(a.puzzle)), learned, new Set(batch));
   }, [alg, main, progress, batch]);
   const walked = step >= chunks.length;
 

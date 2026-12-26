@@ -2,6 +2,7 @@
 
 import { ALGS_BY_ID, type Alg } from "@/data/algs";
 import { f2lToSlot } from "./f2l-slot";
+import { bestOneHanded, suitsOneHand } from "./one-handed";
 import { createStore } from "./store";
 
 export type Status = "unknown" | "learning" | "learned";
@@ -21,6 +22,8 @@ export type Entry = {
   lastSeen: number;
   /** The algorithm you use for this case. Unset means the case's default. */
   main?: string;
+  /** The algorithm you use one-handed (3x3). Unset picks your main if it suits one hand, else the easiest that does. */
+  mainOh?: string;
   /** Algorithms you added yourself. */
   custom?: string[];
   /** Your own notes for the case, shown as a hint in Drill. */
@@ -49,8 +52,9 @@ function update(id: string, change: (entry: Entry) => Entry) {
   write({ ...current, [id]: change(entryFor(current, id)) });
 }
 
-export function setMain(id: string, alg: string) {
-  update(id, (e) => ({ ...e, main: alg }));
+/** Pick the algorithm you use for a case, or with `oh`, the one you use one-handed. */
+export function setMain(id: string, alg: string, oh = false) {
+  update(id, (e) => ({ ...e, [oh ? "mainOh" : "main"]: alg }));
 }
 
 export function addCustom(id: string, alg: string) {
@@ -62,6 +66,7 @@ export function removeCustom(id: string, alg: string) {
     ...e,
     custom: (e.custom ?? []).filter((a) => a !== alg),
     main: e.main === alg ? undefined : e.main,
+    mainOh: e.mainOh === alg ? undefined : e.mainOh,
   }));
 }
 
@@ -74,8 +79,13 @@ export function allAlgs(alg: { algs: string[] }, entry: Entry): string[] {
   return [...new Set([...(entry.custom ?? []), ...alg.algs])];
 }
 
-/** The algorithm you use for a case, falling back to its default. */
-export function mainAlg(alg: { algs: string[] }, entry: Entry): string {
+/** Your one-handed pick, or `usual` if it suits one hand, or the easiest of `algs` that does. A few cases have none; then it's `usual`. */
+const oneHandedMain = (algs: string[], entry: Entry, usual: string): string =>
+  entry.mainOh && algs.includes(entry.mainOh) ? entry.mainOh : suitsOneHand(usual) && usual === entry.main ? usual : (bestOneHanded(algs) ?? usual);
+
+/** The algorithm you use for a case, falling back to its default. `oh`: the one-handed one. */
+export function mainAlg(alg: { algs: string[] }, entry: Entry, oh = false): string {
+  if (oh) return oneHandedMain(allAlgs(alg, entry), entry, mainAlg(alg, entry));
   return entry.main && allAlgs(alg, entry).includes(entry.main) ? entry.main : alg.algs[0];
 }
 
@@ -97,8 +107,9 @@ export function algsFor(alg: Alg, progress: Progress): string[] {
 }
 
 /** The algorithm you use for a case. An F2L slot you haven't picked one for follows your front-right main. */
-export function mainFor(alg: Alg, progress: Progress): string {
+export function mainFor(alg: Alg, progress: Progress, oh = false): string {
   const own = entryFor(progress, alg.id);
+  if (oh) return oneHandedMain(algsFor(alg, progress), own, mainFor(alg, progress));
   if (own.main && algsFor(alg, progress).includes(own.main)) return own.main;
   return fromFrontRight(alg, progress).main ?? alg.algs[0];
 }

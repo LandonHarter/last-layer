@@ -11,7 +11,11 @@ import { CFOP_SETS, isCfopSet, isLastSlotSet } from "../src/lib/cfop-sets";
 import { colorOf, solvedCube, stickerAt, type Sticker as CubeSticker, type Vec } from "../src/lib/cube";
 import { megaAround, megaApply, megaIdentity, megaSlot, MEGA_FACES, type MegaFace } from "../src/lib/megaminx";
 import { applyMoves, FACES, identityState, slot, solvedState, type Face } from "../src/lib/nxn";
-import { CUBE_SIZE } from "../src/lib/puzzles";
+import { CUBE_SIZE, isBlindPuzzle } from "../src/lib/puzzles";
+import { FTO_FACES, FTO_L3T, FTO_STICKERS, type FtoFace } from "../src/lib/fto";
+import { FTO_SCRAMBLE_COLORS } from "../src/lib/themes";
+import { PYRA_FACES, PYRA_NET, PYRA_STICKERS, pyraNetTriangle, type PyraFace } from "../src/lib/pyraminx";
+import { SKEWB_FACES, SKEWB_STICKERS } from "../src/lib/skewb";
 import { sq1Arrows, sq1Colors, sq1Layer, type Sq1State } from "../src/lib/sq1";
 
 // VisualCube's colours (scheme yrgwob), so these sit well next to the 3x3 images.
@@ -192,9 +196,15 @@ function cubeCase(alg: Alg): string {
     const arrows = bottomArrows(n, ids, bottom.points);
     return svg("-0.9 -0.9 1.8 1.8", [...top.body, ...bottom.body, ...arrows]);
   }
+  if (alg.set === "2x2-EG1" || alg.set === "2x2-EG2") {
+    // The bottom's swap is half the case, so it gets a panel too.
+    const top = cubePlan(n, state, null, { mask: "full", ox: -0.47, scale: 0.62 });
+    const bottom = cubePlan(n, state, null, { mask: "full", view: "z2", mirror: true, ox: 0.47, scale: 0.62 });
+    return svg("-0.9 -0.9 1.8 1.8", [...top.body, ...bottom.body]);
+  }
   const mask: Mask = alg.set === "2x2-OLL" || alg.group === "OLL parity" ? "top" : "full";
   const view = touchesTop(n, state) ? "" : "x";
-  const plan = cubePlan(n, state, ids, { mask, view, arrows: solvesToSolved && !view });
+  const plan = cubePlan(n, state, ids, { mask, view, arrows: solvesToSolved && !view && alg.set !== "2x2-CLL" });
   return svg("-0.9 -0.9 1.8 1.8", plan.body);
 }
 
@@ -421,10 +431,173 @@ function sq1Case(alg: Alg): string {
   return svg("-0.9 -0.9 1.8 1.8", body);
 }
 
+// ---------------------------------------------------------------------------
+// Pyraminx, skewb and FTO
+
+/** Fit points drawn in some box to the picture, keeping their shape. */
+function fitter(all: Pt[], half = 0.84): (p: Pt) => Pt {
+  const xs = all.map((p) => p[0]);
+  const ys = all.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const scale = (2 * half) / Math.max(x1 - x0, y1 - y0);
+  return ([x, y]) => [(x - (x0 + x1) / 2) * scale, (y - (y0 + y1) / 2) * scale];
+}
+
+const outline = (points: Pt[]) => `<polygon fill='${BODY}' stroke='${BODY}' stroke-width='0.03' stroke-linejoin='round' points='${points.map((p) => p.map(fmt).join(",")).join(" ")}'/>`;
+
+/** The whole pyraminx unfolded: the front in the middle, the other faces folded out from its sides. */
+function pyraCase(alg: Alg): string {
+  const state = caseState(alg) as Uint8Array;
+  const color: Record<PyraFace, string> = { F: CUBE_COLORS.F, L: CUBE_COLORS.R, R: CUBE_COLORS.B, D: CUBE_COLORS.U };
+  const at = fitter(PYRA_FACES.flatMap((f) => PYRA_NET[f].map(([, p]) => p)));
+  return svg("-0.9 -0.9 1.8 1.8", [
+    ...PYRA_FACES.map((f) => outline(PYRA_NET[f].map(([, p]) => at(p)))),
+    ...PYRA_STICKERS.map((s, i) => poly({ points: inset(pyraNetTriangle(s).map(at), 0.14), fill: color[PYRA_FACES[state[i]]] })),
+  ]);
+}
+
+/** The skewb from above with its four sides folded out flat. The bottom is done, so it isn't drawn. */
+function skewbCase(alg: Alg): string {
+  const state = caseState(alg) as Uint8Array;
+  // White on top and green in front, the way the WCA scrambles it.
+  const color: Record<Face, string> = { ...CUBE_COLORS, U: CUBE_COLORS.D, D: CUBE_COLORS.U };
+  // Each face's cells (row, column, 0 to 2) on the picture; every side's top row meets the top face.
+  const place: Partial<Record<Face, (r: number, c: number) => Pt>> = {
+    U: (r, c) => [c - 1, r - 1],
+    F: (r, c) => [c - 1, 1.12 + r],
+    B: (r, c) => [1 - c, -1.12 - r],
+    R: (r, c) => [1.12 + r, 1 - c],
+    L: (r, c) => [-1.12 - r, c - 1],
+  };
+  const faces = Object.keys(place) as Face[];
+  const square = (f: Face): Pt[] => ([[0, 0], [0, 2], [2, 2], [2, 0]] as Pt[]).map(([r, c]) => place[f]!(r, c));
+  const at = fitter(faces.flatMap(square));
+  return svg("-0.9 -0.9 1.8 1.8", [
+    ...faces.map((f) => outline(square(f).map(at))),
+    ...SKEWB_STICKERS.flatMap((s, i) => {
+      const to = place[s.face];
+      if (!to) return [];
+      const hidden = alg.set === "skewb-corners" && i % 5 === 0;
+      return [poly({ points: inset(s.shape.map(([r, c]) => at(to(r, c))), 0.12), fill: hidden ? MASK : color[SKEWB_FACES[state[i]]] })];
+    }),
+  ]);
+}
+
+/** The FTO from above: the top face with the three beside it folded out, and only what the step is about in colour. */
+function ftoCase(alg: Alg): string {
+  const state = caseState(alg) as Uint8Array;
+  const S = Math.sqrt(3);
+  // The top face points away from you in the drawing's middle: its corner toward you is at the bottom.
+  const net: Partial<Record<FtoFace, Pt[]>> = {
+    U: [[0, S], [-1, 0], [1, 0]],
+    R: [[0, S], [1, 0], [2, S]],
+    L: [[0, S], [-2, S], [-1, 0]],
+    B: [[0, -S], [1, 0], [-1, 0]],
+  };
+  const faces = Object.keys(net) as FtoFace[];
+  const at = fitter(faces.flatMap((f) => net[f]!));
+  const about = new Set(alg.set === "fto-corners" ? FTO_L3T.corners : [...FTO_L3T.corners, ...FTO_L3T.centers]);
+  const other = new Set(FTO_L3T.centers);
+  return svg("-0.9 -0.9 1.8 1.8", [
+    ...faces.map((f) => outline(net[f]!.map(at))),
+    ...FTO_STICKERS.flatMap((s, i) => {
+      const corners = net[s.face];
+      if (!corners) return [];
+      const points = s.tri.map((w): Pt => at([0, 1].map((d) => (w[0] * corners[0][d] + w[1] * corners[1][d] + w[2] * corners[2][d]) / 3) as Pt));
+      const shown = about.has(i) || (!other.has(i) && s.kind !== "center") || s.face === "U";
+      return [poly({ points: inset(points, 0.14), fill: shown ? FTO_SCRAMBLE_COLORS[FTO_FACES[state[i]]] : MASK })];
+    }),
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// Blind
+
+const BLIND_REST = "#8C8C8C";
+// White on top and green in front.
+const BLIND_COLORS: Record<Face, string> = { ...CUBE_COLORS, U: CUBE_COLORS.D, D: CUBE_COLORS.U };
+const BLIND_LAYOUT: [Face, number, number][] = [["U", 1, 0], ["L", 0, 1], ["F", 1, 1], ["R", 2, 1], ["B", 3, 1], ["D", 1, 2]];
+
+/** Where each blind set's buffer sticker is. */
+function blindBuffer(alg: Alg): number | null {
+  const n = CUBE_SIZE[alg.puzzle]!;
+  switch (alg.set) {
+    case "3bld-corners": return slot(3, "U", 2, 2);
+    case "3bld-edges": return slot(3, "U", 2, 1);
+    case "3bld-OP-corners": return slot(3, "U", 0, 0);
+    case "3bld-OP-edges": return slot(3, "U", 1, 2);
+    case "3bld-M2": return slot(3, "D", 0, 1);
+    case "4bld-wings":
+    case "5bld-wings": return slot(n, "D", 0, n - 2);
+    case "4bld-centers":
+    case "5bld-x-centers": return slot(n, "U", 1, 1);
+    case "5bld-t-centers": return slot(5, "U", 1, 2);
+    default: return null;
+  }
+}
+
+/**
+ * A blind case on the unfolded cube: the buffer (B) and the targets in order
+ * (1, then 2), each in the colour that belongs there, everything else grey.
+ * Parity shows the pieces it swaps.
+ */
+function blindCase(alg: Alg): string {
+  const n = CUBE_SIZE[alg.puzzle]!;
+  const buffer = blindBuffer(alg);
+  // Where each sticker goes under the algorithm.
+  const goes = new Map<number, number>();
+  applyMoves(identityState(n), alg.algs[0], n).forEach((sticker, at) => goes.set(sticker, at));
+  const marks = new Map<number, string>();
+  if (buffer !== null) {
+    marks.set(buffer, "B");
+    // A half-turn set's special targets end where the turn carries them, so look with the turn taken back.
+    const core = alg.set === "3bld-M2" ? "M2" : alg.set.endsWith("wings") ? "2R2" : null;
+    const settled = (a: string) => applyMoves(identityState(n), a, n).indexOf(buffer);
+    const back = core ? settled(`${alg.algs[0]} ${core}`) : goes.get(buffer)!;
+    const one = back === buffer ? goes.get(buffer)! : back;
+    marks.set(one, "1");
+    if (alg.set === "3bld-corners" || alg.set === "3bld-edges") marks.set(goes.get(one)!, "2");
+  }
+  const moved = (i: number) => goes.get(i) !== i;
+  const cell = 1 / n;
+  const gap = 0.06;
+  const corner = (f: Face, r: number, c: number): Pt => {
+    const [, col, row] = BLIND_LAYOUT.find(([g]) => g === f)!;
+    return [col * (1 + gap) + c * cell, row * (1 + gap) + r * cell];
+  };
+  const at = fitter([[0, 0], [4 + 3 * gap, 3 + 2 * gap]]);
+  const size = at([cell, 0])[0] - at([0, 0])[0];
+  const body = BLIND_LAYOUT.map(([f]) => outline([corner(f, 0, 0), corner(f, 0, n), corner(f, n, n), corner(f, n, 0)].map(at)));
+  const top: string[] = [];
+  for (const [f] of BLIND_LAYOUT) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const i = slot(n, f, r, c);
+    const mark = marks.get(i);
+    const middle = n % 2 === 1 && r === (n - 1) / 2 && c === r;
+    const lit = !!mark || middle || (buffer === null && moved(i));
+    const points = [corner(f, r, c), corner(f, r, c + 1), corner(f, r + 1, c + 1), corner(f, r + 1, c)].map(at);
+    if (!mark) {
+      body.push(poly({ points: inset(points, 0.1), fill: lit ? BLIND_COLORS[f] : BLIND_REST }));
+      continue;
+    }
+    // Marked stickers go on top, drawn larger than life so they show in a small picture.
+    const [x, y] = center(points);
+    const grow = n === 3 ? 1.15 : n === 4 ? 1.6 : 1.9;
+    top.push(poly({ points: points.map(([px, py]): Pt => [x + (px - x) * grow, y + (py - y) * grow]), fill: BLIND_COLORS[f] }));
+    const dark = f === "B" || f === "R";
+    // Scaled from a normal size: some renderers round tiny fonts.
+    top.push(`<text transform='translate(${fmt(x)} ${fmt(y + size * grow * 0.29)}) scale(${fmt((size * grow * 0.8) / 20)})' font-size='20' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='${dark ? "#FFFFFF" : "#000000"}'>${mark}</text>`);
+  }
+  return svg("-0.9 -0.9 1.8 1.8", [...body, ...top]);
+}
+
 /** The SVG for a case; the original 3x3 F2L/OLL/PLL keep their VisualCube images. */
 export function caseSvg(alg: Alg): string | null {
   if (alg.puzzle === "3x3") return isCfopSet(alg.set) ? cfopCase(alg) : null;
   if (alg.puzzle === "megaminx") return megaCase(alg);
+  if (alg.puzzle === "pyraminx") return pyraCase(alg);
+  if (alg.puzzle === "skewb") return skewbCase(alg);
+  if (alg.puzzle === "fto") return ftoCase(alg);
+  if (isBlindPuzzle(alg.puzzle)) return blindCase(alg);
   if (alg.puzzle === "sq1") return sq1Case(alg);
   return cubeCase(alg);
 }

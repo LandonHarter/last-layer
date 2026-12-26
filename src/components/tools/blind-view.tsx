@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, RefreshCwIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import Link from "next/link";
 import { MoveSequence } from "@/components/algs/move-sequence";
 import { useStickers, WCA_COLOR } from "@/components/timer/scramble-net";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ import {
   orientationMoves,
   pairUp,
   SPEFFZ,
+  stepsFor,
   type BlindOptions,
   type Color,
   type Memo,
@@ -241,6 +243,40 @@ function MemoResult({ memo }: { memo: Memo }) {
   );
 }
 
+/** The memo as algorithms: each pair or target opens its case. */
+function MemoSteps({ memo, options }: { memo: Memo; options: BlindOptions }) {
+  const parity = { DF: "3bld-parity-m2", UR: "3bld-parity-op" }[options.edgeBuffer];
+  const chip = "rounded-md border border-border px-2 py-1 font-mono text-sm font-semibold";
+  return (
+    <section aria-labelledby="memo-steps" className="flex flex-col gap-2 text-sm">
+      <h3 id="memo-steps" className="font-medium text-muted-foreground">
+        Algorithms for it
+      </h3>
+      {(["edges", "corners"] as const).map((kind) => (
+        <div key={kind} className="flex flex-wrap items-center gap-1.5">
+          <span className="w-16 text-muted-foreground">{capital(kind)}</span>
+          {stepsFor(kind, memo, options).map((s, i) =>
+            s.id ? (
+              <Link key={i} href={`/algs/${s.id}`} className={cn(chip, "bg-card hover:bg-muted")}>
+                {s.label}
+              </Link>
+            ) : (
+              <span key={i} className={cn(chip, "border-dashed text-muted-foreground")} title={s.label.length === 1 ? "A single target left over: parity" : "Two stickers of one piece: a flip or twist"}>
+                {s.label}
+              </span>
+            ),
+          )}
+          {kind === "edges" && memo.parity && parity && options.cornerBuffer === "UBL" && (
+            <Link href={`/algs/${parity}`} className={cn(chip, "bg-learning text-learning-foreground")}>
+              Parity
+            </Link>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function MemoMode({ options }: { options: BlindOptions }) {
   const [scramble, setScramble] = useState("");
   useEffect(() => setScramble(randomScramble()), []);
@@ -270,7 +306,10 @@ function MemoMode({ options }: { options: BlindOptions }) {
         result.memo && (
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <LetterNet state={result.memo.state} options={options} />
-            <MemoResult memo={result.memo} />
+            <div className="flex flex-col gap-4">
+              <MemoResult memo={result.memo} />
+              <MemoSteps memo={result.memo} options={options} />
+            </div>
           </div>
         )
       )}

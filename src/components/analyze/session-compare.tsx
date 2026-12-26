@@ -3,8 +3,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Figures, Panel, pValue, Verdict } from "@/components/analyze/tests";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { effectiveMs, formatMs, sessionPuzzle, type Session, type Solve } from "@/lib/solves";
-import { TIMER_PUZZLE_NAMES } from "@/lib/scramble";
+import { eventName, type ResultUnit } from "@/lib/events";
+import { effectiveMs, formatValue, sessionEvent, sessionUnit, type Session, type Solve } from "@/lib/solves";
 import {
   bestAverage,
   best as bestOf,
@@ -41,11 +41,16 @@ const ALPHAS = [
   { value: "0.01", label: "Significance 1%" },
 ];
 
-const signed = (ms: number) => `${ms < 0 ? "−" : "+"}${formatMs(Math.abs(ms))}`;
+/** Times or move counts as text, alone, with a sign, and with their unit. */
+const formatsFor = (unit: ResultUnit) => {
+  const show = (v: number) => formatValue(v, unit);
+  return { formatMs: show, signed: (v: number) => `${v < 0 ? "−" : "+"}${show(Math.abs(v))}`, suffix: unit === "moves" ? " moves" : " s" };
+};
 
 type Run = Sided & { figures: [string, ReactNode][]; /** Negative when the first session is ahead (faster or more consistent). */ lean: number; size: string };
 
-function runTest(test: TestId, a: number[], b: number[], aName: string, bName: string): Run | null {
+function runTest(test: TestId, a: number[], b: number[], aName: string, bName: string, unit: ResultUnit): Run | null {
+  const { formatMs, signed, suffix } = formatsFor(unit);
   const fa = a.filter(Number.isFinite);
   const fb = b.filter(Number.isFinite);
   if (test === "welch" || test === "student") {
@@ -54,10 +59,10 @@ function runTest(test: TestId, a: number[], b: number[], aName: string, bName: s
     return {
       ...r,
       lean: r.diff,
-      size: `${formatMs(Math.abs(r.diff))} s`,
+      size: `${formatMs(Math.abs(r.diff))}${suffix}`,
       figures: [
-        ["Difference in means", `${signed(r.diff)} s`],
-        ["95% interval", `${signed(r.low)} to ${signed(r.high)} s`],
+        ["Difference in means", `${signed(r.diff)}${suffix}`],
+        ["95% interval", `${signed(r.low)} to ${signed(r.high)}${suffix}`],
         ["t", `${r.t.toFixed(2)} (df ${r.df.toFixed(0)})`],
       ],
     };
@@ -82,10 +87,10 @@ function runTest(test: TestId, a: number[], b: number[], aName: string, bName: s
     return {
       ...r,
       lean: r.diff,
-      size: `${formatMs(Math.abs(r.diff))} s`,
+      size: `${formatMs(Math.abs(r.diff))}${suffix}`,
       figures: [
-        ["Difference in medians", `${signed(r.diff)} s`],
-        ["95% interval, bootstrap", `${signed(r.low)} to ${signed(r.high)} s`],
+        ["Difference in medians", `${signed(r.diff)}${suffix}`],
+        ["95% interval, bootstrap", `${signed(r.low)} to ${signed(r.high)}${suffix}`],
       ],
     };
   }
@@ -108,10 +113,10 @@ function runTest(test: TestId, a: number[], b: number[], aName: string, bName: s
   return {
     ...r,
     lean: r.spreadA - r.spreadB,
-    size: `${formatMs(Math.abs(r.spreadA - r.spreadB))} s`,
+    size: `${formatMs(Math.abs(r.spreadA - r.spreadB))}${suffix}`,
     figures: [
-      [`${aName}, average miss from median`, `${formatMs(r.spreadA)} s`],
-      [`${bName}, average miss from median`, `${formatMs(r.spreadB)} s`],
+      [`${aName}, average miss from median`, `${formatMs(r.spreadA)}${suffix}`],
+      [`${bName}, average miss from median`, `${formatMs(r.spreadB)}${suffix}`],
       ["F", `${r.f.toFixed(2)} (1, ${r.df})`],
     ],
   };
@@ -199,8 +204,11 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
     return m;
   }, [solves, rule]);
 
-  const withSolves = sessions.filter((s) => (bySession.get(s.id)?.length ?? 0) > 0);
-  const items = withSolves.map((s) => ({ value: s.id, label: s.name }));
+  // Multi-blind points have no mean or spread to compare.
+  // Times are only compared with times and moves with moves, so a session needs another of its kind.
+  const any = sessions.filter((s) => (bySession.get(s.id)?.length ?? 0) > 0 && sessionUnit(s) !== "multi");
+  const withSolves = any.filter((s) => any.some((o) => o.id !== s.id && sessionUnit(o) === sessionUnit(s)));
+  const items = withSolves.map((s) => ({ value: s.id, label: s.slow ? `${s.name} (slow)` : s.name }));
   const [aPick, setA] = useState<string | null>(null);
   const [bPick, setB] = useState<string | null>(null);
   const [test, setTest] = useState<TestId | "all">("welch");
@@ -209,7 +217,9 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
 
   const ids = withSolves.map((s) => s.id);
   const a = aPick && ids.includes(aPick) ? aPick : ids.includes(current) ? current : ids[0];
-  const b = bPick && ids.includes(bPick) && bPick !== a ? bPick : ids.find((id) => id !== a);
+  const unit = sessionUnit(sessions.find((s) => s.id === a));
+  const peers = withSolves.filter((s) => s.id !== a && sessionUnit(s) === unit).map((s) => s.id);
+  const b = bPick && peers.includes(bPick) ? bPick : peers[0];
   const sa = sessions.find((s) => s.id === a);
   const sb = sessions.find((s) => s.id === b);
   const aName = sa?.name ?? "";
@@ -221,14 +231,14 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
   const runs = useMemo(() => {
     const out = new Map<TestId, Run | null>();
     if (!a || !b) return out;
-    for (const t of TESTS) if (test === "all" || test === t.value) out.set(t.value, runTest(t.value, av, bv, aName, bName));
+    for (const t of TESTS) if (test === "all" || test === t.value) out.set(t.value, runTest(t.value, av, bv, aName, bName, unit));
     return out;
-  }, [a, b, av, bv, aName, bName, test]);
+  }, [a, b, av, bv, aName, bName, test, unit]);
 
   if (withSolves.length < 2 || !a || !b || !sa || !sb) {
     return (
       <Panel title="Compare two sessions">
-        <p className="text-sm text-muted-foreground">Needs solves in two sessions. Start a new session on the Timer, then come back to compare.</p>
+        <p className="text-sm text-muted-foreground">Needs solves in two sessions counted the same way (times or moves). Start a new session on the Timer, then come back to compare.</p>
       </Panel>
     );
   }
@@ -242,15 +252,15 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
   const testItems = [...TESTS.map(({ value, label }) => ({ value, label })), { value: "all", label: "All tests at once" }];
   const info = TESTS.find((t) => t.value === test);
   const run = test === "all" ? null : runs.get(test);
-  const puzzleA = sessionPuzzle(sa);
-  const puzzleB = sessionPuzzle(sb);
+  const eventA = sessionEvent(sa);
+  const eventB = sessionEvent(sb);
 
   return (
     <Panel title="Compare two sessions">
       <div className="flex flex-wrap items-center gap-2">
         <Pick value={a} items={items} onChange={setA} label="First session" />
         <span className="text-sm text-muted-foreground">and</span>
-        <Pick value={b} items={items.filter((i) => i.value !== a)} onChange={setB} label="Second session" />
+        <Pick value={b} items={items.filter((i) => peers.includes(i.value))} onChange={setB} label="Second session" />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Pick value={test} items={testItems} onChange={(v) => setTest(v as TestId | "all")} label="Test to run" className="max-w-72" />
@@ -258,8 +268,8 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
         <Pick value={alpha} items={ALPHAS} onChange={setAlpha} label="Significance level" />
       </div>
 
-      <SideBySide a={av} b={bv} aName={aName} bName={bName} aPuzzle={TIMER_PUZZLE_NAMES[puzzleA]} bPuzzle={TIMER_PUZZLE_NAMES[puzzleB]} />
-      {puzzleA !== puzzleB && <p className="text-sm text-missed">These sessions are different puzzles, so a difference is expected.</p>}
+      <SideBySide unit={unit} a={av} b={bv} aName={aName} bName={bName} aEvent={eventName(eventA)} bEvent={eventName(eventB)} />
+      {eventA !== eventB && <p className="text-sm text-missed">These sessions are different events, so a difference is expected.</p>}
 
       {test === "all" ? (
         <AllTests runs={runs} side={side} alpha={level} />
@@ -285,7 +295,8 @@ export function SessionCompare({ solves, sessions, current, rule }: { solves: So
   );
 }
 
-function SideBySide({ a, b, aName, bName, aPuzzle, bPuzzle }: { a: number[]; b: number[]; aName: string; bName: string; aPuzzle: string; bPuzzle: string }) {
+function SideBySide({ unit, a, b, aName, bName, aEvent, bEvent }: { unit: ResultUnit; a: number[]; b: number[]; aName: string; bName: string; aEvent: string; bEvent: string }) {
+  const { formatMs } = formatsFor(unit);
   const row = (xs: number[]) => {
     const f = xs.filter(Number.isFinite);
     const dnfs = xs.length - f.length;
@@ -312,10 +323,10 @@ function SideBySide({ a, b, aName, bName, aPuzzle, bPuzzle }: { a: number[]; b: 
               <span className="sr-only">Figure</span>
             </th>
             <th scope="col" className="py-2 pr-4 font-medium">
-              {aName} <span className="font-normal">({aPuzzle})</span>
+              {aName} <span className="font-normal">({aEvent})</span>
             </th>
             <th scope="col" className="py-2 font-medium">
-              {bName} <span className="font-normal">({bPuzzle})</span>
+              {bName} <span className="font-normal">({bEvent})</span>
             </th>
           </tr>
         </thead>

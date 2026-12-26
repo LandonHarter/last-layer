@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DownloadIcon, PauseIcon, PlayIcon, StepBackIcon, StepForwardIcon } from "lucide-react";
 import { toast } from "sonner";
+import Link from "next/link";
+import { ExportDialog } from "@/components/clips/export-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -10,7 +12,9 @@ import { signInWithGoogle } from "@/lib/auth-client";
 import { formatMs, formatSolve, useTimerSettings, type Solve } from "@/lib/solves";
 import { signedIn } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import { ALGS_BY_ID } from "@/data/algs";
 import { clipExt } from "@/lib/video/clip";
+import { clipFileName } from "@/lib/video/library";
 import { deleteSavedClip, saveLast, savedClip, useRecorder } from "@/lib/video/recorder";
 import { buildTimeline, clockAt, segmentAt, type ClockFace, type Segment, type SegmentKind, type Timeline } from "@/lib/video/timeline";
 
@@ -18,10 +22,11 @@ import { buildTimeline, clockAt, segmentAt, type ClockFace, type Segment, type S
  * Watch a solve's video: the clip just filmed (from memory, until the next
  * solve starts) or one saved to the account. The just-filmed clip can be saved.
  */
-export function ClipDialog({ solve, open, onOpenChange }: { solve: Solve; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ClipDialog({ solve, open, onOpenChange, onDeleted }: { solve: Solve; open: boolean; onOpenChange: (open: boolean) => void; onDeleted?: () => void }) {
   const { last, saved } = useRecorder();
   const local = last?.solveId === solve.id ? last : null;
   const isSaved = saved.has(solve.id) || local?.save === "saved";
+  const [exporting, setExporting] = useState(false);
   const [remote, setRemote] = useState<{ id: string; url: string | null; stopMs: number | null; error?: string } | null>(null);
 
   // Not in memory any more: load the saved one.
@@ -46,6 +51,7 @@ export function ClipDialog({ solve, open, onOpenChange }: { solve: Solve; open: 
     try {
       await deleteSavedClip(solve.id);
       toast("Deleted the saved clip");
+      onDeleted?.();
       if (!local?.url) onOpenChange(false);
     } catch (e) {
       toast((e as Error).message);
@@ -91,15 +97,23 @@ export function ClipDialog({ solve, open, onOpenChange }: { solve: Solve; open: 
               <div className="h-full bg-primary transition-[width]" style={{ width: `${local.progress * 100}%` }} />
             </div>
           )}
-          {src && (
-            <Button
-              variant="ghost"
-              className="text-muted-foreground"
-              nativeButton={false}
-              render={<a href={src} download={`solve-${formatSolve(solve).replace(/[^0-9a-zA-Z.+]/g, "")}.${clipExt(local?.mime ?? "video/webm")}`} />}
-            >
+          {local?.url ? (
+            <Button variant="ghost" className="text-muted-foreground" nativeButton={false} render={<a href={local.url} download={clipFileName(solve, clipExt(local.mime))} />}>
               <DownloadIcon data-icon="inline-start" />
               Download
+            </Button>
+          ) : (
+            src && (
+              // A saved clip is on another origin, so it downloads through the export dialog (which can also convert it).
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => setExporting(true)}>
+                <DownloadIcon data-icon="inline-start" />
+                Download…
+              </Button>
+            )
+          )}
+          {isSaved && (
+            <Button variant="ghost" className="text-muted-foreground" nativeButton={false} render={<Link href="/clips" />}>
+              All clips
             </Button>
           )}
           {isSaved && (
@@ -108,6 +122,7 @@ export function ClipDialog({ solve, open, onOpenChange }: { solve: Solve; open: 
             </Button>
           )}
         </div>
+        {exporting && <ExportDialog items={[{ solve, caseNames: [solve.oll, solve.pll].flatMap((id) => (id ? [ALGS_BY_ID.get(id)?.name ?? id] : [])) }]} open onOpenChange={setExporting} />}
       </DialogContent>
     </Dialog>
   );

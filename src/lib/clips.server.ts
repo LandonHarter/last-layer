@@ -1,7 +1,7 @@
 import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client, type _Object } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { prisma } from "./db";
-import { CLIP_MAX_BYTES, clipExt, isClipMime } from "./video/clip";
+import { CLIP_MAX_BYTES, POSTER_MAX_BYTES, clipExt, isClipMime } from "./video/clip";
 
 /**
  * Saved solve videos: the files live in the project bucket under
@@ -36,6 +36,8 @@ export class ClipError extends Error {
 }
 
 const keyFor = (userId: string, solveId: string, mime: string) => `clips/${userId}/${solveId}.${clipExt(mime)}`;
+/** Each clip's still picture, for the clip library. */
+const posterKey = (userId: string, solveId: string) => `clips/${userId}/${solveId}.jpg`;
 const cleanId = (id: unknown) => (typeof id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(id) ? id : null);
 
 /** A URL the browser can PUT the clip to, good for 10 minutes. */
@@ -77,12 +79,25 @@ export async function finishUpload(userId: string, solveId: string, body: { mime
   if (old && old.key !== key) await removeObjects([old.key]);
 }
 
-/** A URL to play a saved clip, good for an hour. */
-export async function playUrl(userId: string, solveId: string) {
+/**
+ * A URL to play a saved clip, good for an hour. With `filename`, the URL
+ * downloads it under that name (a `download` attribute is ignored on another origin).
+ */
+export async function playUrl(userId: string, solveId: string, filename?: string | null) {
   const id = cleanId(solveId);
   const clip = id && (await prisma.solveClip.findUnique({ where: { userId_solveId: { userId, solveId: id } } }));
   if (!clip) throw new ClipError("No clip", 404);
-  const url = await getSignedUrl(s3(), new GetObjectCommand({ Bucket: bucket(), Key: clip.key, ResponseContentType: clip.mime }), { expiresIn: 3600 });
+  const name = filename?.replace(/[^A-Za-z0-9._+-]/g, "").slice(0, 120);
+  const url = await getSignedUrl(
+    s3(),
+    new GetObjectCommand({
+      Bucket: bucket(),
+      Key: clip.key,
+      ResponseContentType: clip.mime,
+      ResponseContentDisposition: name ? `attachment; filename="${name}"` : undefined,
+    }),
+    { expiresIn: 3600 },
+  );
   return { url, mime: clip.mime, durationMs: clip.durationMs, bytes: clip.bytes, stopMs: clip.stopMs };
 }
 
@@ -122,15 +137,45 @@ async function objectSize(key: string): Promise<number | null> {
   }
 }
 
+/** A URL the browser can PUT a clip's still picture to (JPEG), good for 10 minutes. */
+export async function startPosterUpload(userId: string, solveId: string, body: { bytes?: unknown }) {
+  const id = cleanId(solveId);
+  if (!id) throw new ClipError("Bad solve id");
+  const bytes = Number(body.bytes);
+  if (!Number.isInteger(bytes) || bytes <= 0) throw new ClipError("Bad size");
+  if (bytes > POSTER_MAX_BYTES) throw new ClipError("Picture too large", 413);
+  const clip = await prisma.solveClip.findUnique({ where: { userId_solveId: { userId, solveId: id } }, select: { solveId: true } });
+  if (!clip) throw new ClipError("No clip", 404);
+  const url = await getSignedUrl(s3(), new PutObjectCommand({ Bucket: bucket(), Key: posterKey(userId, id), ContentType: "image/jpeg", ContentLength: bytes }), { expiresIn: 600 });
+  return { url };
+}
+
+export type ClipInfo = {
+  solveId: string;
+  mime: string;
+  bytes: number;
+  durationMs: number;
+  stopMs: number | null;
+  createdAt: string;
+  /** A URL for the clip's still picture, good for an hour; null until one is uploaded. */
+  posterUrl: string | null;
+};
+
 /**
- * Every solve with a saved clip. A file that was uploaded but never recorded
- * (the last step failed) is taken in here, if its solve still exists.
+ * Every saved clip, with what the library shows. A file that was uploaded but
+ * never recorded (the last step failed) is taken in here, if its solve still exists.
  */
-export async function listClips(userId: string) {
-  const rows = await prisma.solveClip.findMany({ where: { userId }, select: { solveId: true } });
+export async function listClips(userId: string): Promise<ClipInfo[]> {
+  const select = { solveId: true, mime: true, bytes: true, durationMs: true, stopMs: true, createdAt: true } as const;
+  const rows = await prisma.solveClip.findMany({ where: { userId }, select, orderBy: { createdAt: "desc" } });
   const have = new Set(rows.map((r) => r.solveId));
+  const posters = new Set<string>();
   try {
     const files = await listObjects(`clips/${userId}/`);
+    for (const o of files) {
+      const m = o.Key?.match(/^clips\/[^/]+\/([A-Za-z0-9._-]+)\.jpg$/);
+      if (m) posters.add(m[1]);
+    }
     const stray = files.flatMap((o) => {
       const m = o.Key?.match(/^clips\/[^/]+\/([A-Za-z0-9._-]+)\.(webm|mp4)$/);
       return m && !have.has(m[1]) && (o.Size ?? 0) <= CLIP_MAX_BYTES ? [{ key: o.Key!, solveId: m[1], mime: `video/${m[2]}`, bytes: o.Size ?? 0 }] : [];
@@ -141,13 +186,22 @@ export async function listClips(userId: string) {
       const adopt = stray.filter((f) => live.has(f.solveId));
       if (adopt.length) {
         await prisma.solveClip.createMany({ data: adopt.map((f) => ({ userId, ...f, durationMs: 0 })), skipDuplicates: true });
-        adopt.forEach((f) => have.add(f.solveId));
+        rows.push(...(await prisma.solveClip.findMany({ where: { userId, solveId: { in: adopt.map((f) => f.solveId) } }, select })));
       }
     }
   } catch (e) {
     console.error("clip listing failed", e);
   }
-  return [...have];
+  // Signing is local (no request), so every poster can have its URL.
+  return Promise.all(
+    rows.map(async (r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+      posterUrl: posters.has(r.solveId)
+        ? await getSignedUrl(s3(), new GetObjectCommand({ Bucket: bucket(), Key: posterKey(userId, r.solveId), ResponseContentType: "image/jpeg" }), { expiresIn: 3600 })
+        : null,
+    })),
+  );
 }
 
 async function removeObjects(keys: string[]) {
@@ -160,10 +214,10 @@ async function removeObjects(keys: string[]) {
 /** Drop the clips of these solves (rows and files). */
 export async function deleteClips(userId: string, solveIds: string[]) {
   if (!solveIds.length) return;
-  const clips = await prisma.solveClip.findMany({ where: { userId, solveId: { in: solveIds } }, select: { key: true } });
+  const clips = await prisma.solveClip.findMany({ where: { userId, solveId: { in: solveIds } }, select: { key: true, solveId: true } });
   if (!clips.length) return;
   await prisma.solveClip.deleteMany({ where: { userId, solveId: { in: solveIds } } });
-  await removeObjects(clips.map((c) => c.key));
+  await removeObjects(clips.flatMap((c) => [c.key, posterKey(userId, c.solveId)]));
 }
 
 /** Drop the clips whose solve is gone (after the account's data was replaced). */

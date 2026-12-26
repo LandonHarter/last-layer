@@ -16,6 +16,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { F2L_SLOTS, SLOT_INFO, type F2LSlot } from "@/lib/f2l-slot";
 import { algsFor, entryFor, getProgress, mainFor, recordAttempt, setStatus, useProgress, type Progress } from "@/lib/progress";
 import { pickNext, STATUS_WEIGHT } from "@/lib/scheduler";
+import { HandsToggle } from "@/components/hands-toggle";
+import { oneHandedOn, useOneHanded } from "@/lib/hands";
 import { makeSetup } from "@/lib/setup";
 import { formatMs, logDrillAttempt } from "@/lib/solves";
 import { setPuzzle, usePuzzle } from "@/lib/puzzle-choice";
@@ -116,6 +118,13 @@ export function DrillView() {
           <span className="text-sm font-semibold">Puzzle</span>
           <PuzzleSelect value={puzzle} onChange={setPuzzle} />
         </div>
+
+        {puzzle === "3x3" && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-sm font-semibold">Hands</span>
+            <HandsToggle />
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm font-semibold">Sets</span>
@@ -252,7 +261,7 @@ type TimedPhase = "setup" | "timing" | "done";
 /** A fresh setup for the case, built around the algorithm you use for it. */
 function setupFor(id: string): string {
   const alg = ALGS_BY_ID.get(id)!;
-  return makeSetup(alg, mainFor(alg, getProgress()));
+  return makeSetup(alg, mainFor(alg, getProgress(), oneHandedOn(alg.puzzle)));
 }
 
 function Session({
@@ -280,7 +289,7 @@ function Session({
     shownAt.current = performance.now();
   }, [session.current, session.done]);
   const entry = entryFor(progress, alg.id);
-  const main = mainFor(alg, progress);
+  const main = mainFor(alg, progress, useOneHanded(alg.puzzle));
   const notes = entry.notes?.trim();
   const allCount = algsFor(alg, progress).length;
   const reroll = useCallback(() => setSession({ ...session, setup: setupFor(alg.id) }), [alg.id, session, setSession]);

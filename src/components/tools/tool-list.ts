@@ -1,4 +1,4 @@
-import { CalculatorIcon, EyeOffIcon, FootprintsIcon, ListOrderedIcon, SparklesIcon, WandIcon, type LucideIcon } from "lucide-react";
+import { CalculatorIcon, ClockIcon, EyeOffIcon, FootprintsIcon, ListOrderedIcon, ShuffleIcon, SparklesIcon, WandIcon, type LucideIcon } from "lucide-react";
 
 export type Tool = { href: string; name: string; description: string; Icon: LucideIcon };
 
@@ -28,9 +28,15 @@ export const TOOLS: Tool[] = [
     Icon: WandIcon,
   },
   {
+    href: "/tools/scramble",
+    name: "Scramble",
+    description: "One scramble at a time, big, with a picture of the puzzle. Tap for the next one; a smart cube moves on by itself.",
+    Icon: ShuffleIcon,
+  },
+  {
     href: "/tools/scrambles",
     name: "Scramble sheet",
-    description: "A numbered batch of scrambles for any puzzle, ready to copy for a meetup or a race.",
+    description: "A numbered batch of scrambles for any event, ready to copy for a meetup or a race.",
     Icon: ListOrderedIcon,
   },
   {
@@ -38,6 +44,12 @@ export const TOOLS: Tool[] = [
     name: "Algorithm toolkit",
     description: "Invert, mirror, clean up and count an algorithm, and see what it does to a solved cube.",
     Icon: SparklesIcon,
+  },
+  {
+    href: "/tools/clock",
+    name: "Clock guide",
+    description: "Solve any Clock in fourteen turns. Each step of a scramble worked through, with a picture.",
+    Icon: ClockIcon,
   },
   {
     href: "/tools/average",

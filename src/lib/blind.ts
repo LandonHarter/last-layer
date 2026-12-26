@@ -79,10 +79,11 @@ const PIECES: Record<Kind, number[][]> = {
 
 const ROTATIONS = ["", "y", "y2", "y'"].flatMap((y) => ["", "x", "x2", "x'", "z", "z'"].map((xz) => `${xz} ${y}`.trim()));
 
-/** The whole-cube turn that puts `top` on top and `front` in front, from white top, green front. */
-export function orientationMoves(top: Color, front: Color): string {
+/** The whole-cube turn that puts `top` on top and `front` in front, from white top, green front (or however `scramble` leaves the centres). */
+export function orientationMoves(top: Color, front: Color, scramble = ""): string {
+  const scrambled = applyAlg(solvedCube(), scramble);
   for (const rot of ROTATIONS) {
-    const state = applyAlg(solvedCube(), rot);
+    const state = applyAlg(scrambled, rot);
     const center = (n: Vec) => colorOf(state.find((s) => key(s.pos, [0, 0, 0]) === key(n, [0, 0, 0]) && key(s.normal, [0, 0, 0]) === key(n, [0, 0, 0]))!);
     if (center(NORMALS.U) === COLOR_FACE[top] && center(NORMALS.F) === COLOR_FACE[front]) return rot;
   }
@@ -142,12 +143,15 @@ export type Memo = {
   parity: boolean;
   /** The cube as you hold it: scramble, then turned to your top and front. */
   state: Sticker[];
+  /** The targets as sticker slots, whatever letters they have. */
+  targets: { edges: string[]; corners: string[] };
 };
 
 export function memoFor(scramble: string, o: BlindOptions): Memo {
-  const rot = orientationMoves(o.top, o.front);
-  const reference = applyAlg(solvedCube(), rot);
-  const state = applyAlg(applyAlg(solvedCube(), scramble), rot);
+  const reference = applyAlg(solvedCube(), orientationMoves(o.top, o.front));
+  // A blind scramble ends with turns that move the centres, so how to turn the cube depends on it.
+  const state = applyAlg(applyAlg(solvedCube(), scramble), orientationMoves(o.top, o.front, scramble));
+  const targets = { edges: [] as string[], corners: [] as string[] };
   const result = {} as Record<Kind, string[]>;
   for (const kind of ["edges", "corners"] as Kind[]) {
     const home = new Map<number, number>();
@@ -158,9 +162,37 @@ export function memoFor(scramble: string, o: BlindOptions): Memo {
     const letters = kind === "edges" ? o.edgeLetters : o.cornerLetters;
     const names = kind === "edges" ? EDGE_SLOTS : CORNER_SLOTS;
     const buffer = Math.max(0, names.indexOf(kind === "edges" ? o.edgeBuffer : o.cornerBuffer));
-    result[kind] = trace(kind, contents(kind, state, home), buffer).map((i) => letters[i]?.trim() || "?");
+    const memo = trace(kind, contents(kind, state, home), buffer);
+    targets[kind] = memo.map((i) => names[i]);
+    result[kind] = memo.map((i) => letters[i]?.trim() || "?");
   }
-  return { edges: result.edges, corners: result.corners, parity: result.edges.length % 2 === 1, state };
+  return { edges: result.edges, corners: result.corners, parity: result.edges.length % 2 === 1, state, targets };
+}
+
+/** A step of a blind solve: what to call it, and its case in the Library if there is one. */
+export type BlindStep = { label: string; id?: string };
+
+const samePiece = (a: string, b: string) => [...a].sort().join() === [...b].sort().join();
+// M2 leaves UF and DB swapped after every odd target, so on even ones each stands in for the other.
+const M2_SWAP: Record<string, string> = { UF: "DB", FU: "BD", DB: "UF", BD: "FU" };
+
+/** The Library cases that solve a memo, in order, for the buffers that have a set: UF and UFR (3-style), DF (M2), UR and UBL (Old Pochmann). */
+export function stepsFor(kind: Kind, memo: Memo, o: BlindOptions): BlindStep[] {
+  const targets = memo.targets[kind];
+  const letters = memo[kind];
+  const buffer = kind === "edges" ? o.edgeBuffer : o.cornerBuffer;
+  if (buffer === "UF" || buffer === "UFR") {
+    const steps: BlindStep[] = [];
+    for (let i = 0; i < targets.length; i += 2) {
+      const [a, b] = [targets[i], targets[i + 1]];
+      // Two stickers of one piece is a flip or twist, and a last single target is parity: neither is a pair in the set.
+      const pair = b !== undefined && !samePiece(a, b);
+      steps.push({ label: letters.slice(i, i + 2).join(""), id: pair ? `3bld-${kind}-${a.toLowerCase()}-${b.toLowerCase()}` : undefined });
+    }
+    return steps;
+  }
+  const prefix = { DF: "3bld-m2", UR: "3bld-op-edges", UBL: "3bld-op-corners" }[buffer];
+  return targets.map((t, i) => ({ label: letters[i], id: prefix && `${prefix}-${(buffer === "DF" && i % 2 ? (M2_SWAP[t] ?? t) : t).toLowerCase()}` }));
 }
 
 /** "ABCDE" as "AB CD E". */

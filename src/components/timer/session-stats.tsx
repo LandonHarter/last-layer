@@ -1,4 +1,5 @@
-import { formatMs } from "@/lib/solves";
+import { EVENTS, type TimerEvent } from "@/lib/events";
+import { formatSolve, formatValue, type Solve } from "@/lib/solves";
 import { averageOf, best, bestAverage, mean, stdev } from "@/lib/stats";
 
 const ROWS: { label: string; n: number }[] = [
@@ -10,7 +11,9 @@ const ROWS: { label: string; n: number }[] = [
 ];
 
 /** Current and best single and averages for a list of times (ms, DNF = Infinity). */
-export function SessionStats({ times }: { times: number[] }) {
+export function SessionStats({ times, event = "3x3", solves }: { times: number[]; event?: TimerEvent; solves: Solve[] }) {
+  const { unit } = EVENTS[event];
+  const show = (v: number | null | undefined) => formatValue(v, unit);
   const finite = times.filter(Number.isFinite);
   const dnfs = times.length - finite.length;
   return (
@@ -39,33 +42,48 @@ export function SessionStats({ times }: { times: number[] }) {
           </tr>
         </thead>
         <tbody>
-          <tr className="border-t border-border">
+          {unit === "multi" ? <MultiRow solves={solves} times={times} /> : <tr className="border-t border-border">
             <th scope="row" className="py-1.5 text-left font-medium text-muted-foreground">
               Single
             </th>
-            <td className="py-1.5 text-right font-semibold">{formatMs(times.at(-1) ?? null)}</td>
-            <td className="py-1.5 text-right font-semibold">{formatMs(best(times))}</td>
-          </tr>
-          {ROWS.map(({ label, n }) => (
+            <td className="py-1.5 text-right font-semibold">{show(times.at(-1) ?? null)}</td>
+            <td className="py-1.5 text-right font-semibold">{show(best(times))}</td>
+          </tr>}
+          {unit !== "multi" && ROWS.map(({ label, n }) => (
             <tr key={label} className="border-t border-border">
               <th scope="row" className="py-1.5 text-left font-medium text-muted-foreground">
                 {label}
               </th>
-              <td className="py-1.5 text-right font-semibold">{formatMs(averageOf(times, n))}</td>
-              <td className="py-1.5 text-right font-semibold">{formatMs(bestAverage(times, n)?.value ?? null)}</td>
+              <td className="py-1.5 text-right font-semibold">{show(averageOf(times, n))}</td>
+              <td className="py-1.5 text-right font-semibold">{show(bestAverage(times, n)?.value ?? null)}</td>
             </tr>
           ))}
-          <tr className="border-t border-border">
+          {unit !== "multi" && <tr className="border-t border-border">
             <th scope="row" className="py-1.5 text-left font-medium text-muted-foreground">
               Mean
             </th>
             <td colSpan={2} className="py-1.5 text-right font-semibold">
-              {formatMs(finite.length ? mean(finite) : null)}
-              {finite.length > 1 && <span className="font-normal text-muted-foreground"> ± {formatMs(stdev(finite))}</span>}
+              {show(finite.length ? mean(finite) : null)}
+              {finite.length > 1 && <span className="font-normal text-muted-foreground"> ± {show(stdev(finite))}</span>}
             </td>
-          </tr>
+          </tr>}
         </tbody>
       </table>
     </section>
+  );
+}
+
+/** Multi-blind has no averages: the latest attempt and the best one. */
+function MultiRow({ solves, times }: { solves: Solve[]; times: number[] }) {
+  const top = times.indexOf(Math.min(...times));
+  const text = (s: Solve | undefined) => (s ? formatSolve(s) : "–");
+  return (
+    <tr className="border-t border-border">
+      <th scope="row" className="py-1.5 text-left font-medium text-muted-foreground">
+        Attempt
+      </th>
+      <td className="py-1.5 text-right font-semibold">{text(solves.at(-1))}</td>
+      <td className="py-1.5 text-right font-semibold">{Number.isFinite(times[top]) ? text(solves[top]) : "–"}</td>
+    </tr>
   );
 }

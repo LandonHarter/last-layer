@@ -282,9 +282,20 @@ async function upload(clip: Clip) {
     // Once saved and no longer shown, the browser can let it go.
     if (clip !== last) clip.blob = null;
     emit();
+    savePoster(solveId, blob, clip.stopMs ?? Math.max(0, clip.stoppedAt - clip.startedAt - 3000));
   } catch {
     fail("Upload failed. Check your connection and try again.");
   }
+}
+
+/** The clip library's still picture, taken where the clock stopped. Best effort, loaded only when needed. */
+function savePoster(solveId: string, blob: Blob, atMs: number) {
+  Promise.all([import("./export"), import("./clip-library")])
+    .then(async ([{ posterFrom }, { uploadPoster }]) => {
+      const jpeg = await posterFrom(blob, atMs);
+      if (jpeg) await uploadPoster(solveId, jpeg);
+    })
+    .catch(() => {});
 }
 
 function put(url: string, blob: Blob, mime: string, onProgress: (p: number) => void) {
@@ -315,7 +326,7 @@ function loadSaved() {
 }
 
 /** A URL to play a saved clip. */
-export async function savedClip(solveId: string): Promise<{ url: string; mime: string; stopMs: number | null }> {
+export async function savedClip(solveId: string): Promise<{ url: string; mime: string; durationMs: number; stopMs: number | null }> {
   const r = await fetch(`/api/clips/${encodeURIComponent(solveId)}`);
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Couldn't load the clip.");
   return r.json();

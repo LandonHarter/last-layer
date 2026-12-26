@@ -9,9 +9,12 @@ import {
   megaOriented,
   megaSolved,
 } from "./megaminx";
+import { ftoApply, ftoIsSolved, ftoSolved, ftoTriplesLeft } from "./fto";
 import { invertAlg, parseAlg, simplifyAlg, type Notation } from "./notation";
 import { applyMoves, belowTopSolved, bestOrientation, facesUniform, isSolvedState, keepsOrientationN, solvedState, topReduced } from "./nxn";
-import { CUBE_SIZE, notationOf, puzzleOf, type AlgSet } from "./puzzles";
+import { CUBE_SIZE, isBlindPuzzle, notationOf, puzzleOf, type AlgSet } from "./puzzles";
+import { pyraApply, pyraIsSolved, pyraSolved } from "./pyraminx";
+import { skewbApply, skewbCornersSolved, skewbIsSolved, skewbSolved } from "./skewb";
 import {
   sq1Apply,
   sq1CornersPermuted,
@@ -94,6 +97,33 @@ const sq1 = (done: (s: Sq1State) => boolean, before: readonly string[], endsSolv
   endsSolved,
 });
 
+const THIRD_AUFS = ["", "U", "U'"] as const;
+const Y_TURNS = ["", "y", "y2", "y'"] as const;
+
+/** Pyraminx, skewb and FTO: turns in thirds. Their algs have no net rotation to check (a skewb's step is judged however it's held). */
+const thirds = (
+  solved: () => Uint8Array,
+  apply: (s: Uint8Array, alg: string) => Uint8Array,
+  done: (s: Uint8Array) => boolean,
+  before: readonly string[],
+  after: readonly string[],
+): Engine => ({
+  notation: "thirds",
+  start: (alg) => apply(solved(), alg),
+  apply: (s, alg) => apply(s as Uint8Array, alg),
+  done: (s) => done(s as Uint8Array),
+  keepsOrientation: () => true,
+  before,
+  after,
+});
+
+/** Blind algorithms do one exact thing: no turn before or after, and the cube ends as it was held. */
+const blindEngine = (n: number): Engine => ({
+  ...nxn(n, (s) => solvedState(n).every((c, i) => s[i] === c), [""], [""]),
+  keepsOrientation: () => true,
+  endsSolved: true,
+});
+
 /** The U centre stays up: only y turns of the whole cube are left over. */
 const keepsUp = (alg: string) =>
   applyAlg(solvedCube(), alg).some((s) => s.pos[1] === 1 && s.pos[0] === 0 && s.pos[2] === 0 && s.normal[1] === 1 && colorOf(s) === "U");
@@ -117,6 +147,11 @@ export function engineFor(c: EngineKey): Engine {
   let engine = engines.get(key);
   if (engine) return engine;
   const n = CUBE_SIZE[puzzleOf(c.set)] ?? 0;
+  if (isBlindPuzzle(puzzleOf(c.set))) {
+    engine = blindEngine(n);
+    engines.set(key, engine);
+    return engine;
+  }
   if (isCfopSet(c.set)) {
     const goal = CFOP_SETS[c.set].goal;
     engine = goal === "solved" ? { ...cube3(isSolved, AUFS), endsSolved: true }
@@ -140,8 +175,14 @@ export function engineFor(c: EngineKey): Engine {
       // Ortega: top and bottom one colour each; the layers can be out of order.
       engine = nxn(2, (s) => uniform(s, 2, 0) && uniform(s, 2, 1), AUFS, [""]);
       break;
+    case "2x2-CLL":
+    case "2x2-EG1":
+    case "2x2-EG2":
+      // The bottom face stays where it is through the whole case, so the cube is never turned to look more solved.
+      engine = { ...nxn(2, (s) => facesUniform(s, 2), BOTH_LAYERS, BOTH_LAYERS), start: (alg) => applyMoves(solvedState(2), alg, 2), endsSolved: true };
+      break;
     case "2x2-PBL":
-      engine = nxn(2, (s) => facesUniform(s, 2), BOTH_LAYERS, BOTH_LAYERS);
+      engine = { ...nxn(2, (s) => facesUniform(s, 2), BOTH_LAYERS, BOTH_LAYERS), endsSolved: true };
       break;
     case "mega-EO":
       engine = mega((s) => megaF2LSolved(s) && megaOriented(s, false), [""]);
@@ -171,6 +212,22 @@ export function engineFor(c: EngineKey): Engine {
     case "sq1-EP":
     case "sq1-parity":
       engine = sq1(sq1Solved1, SQ1_AUFS, true);
+      break;
+    case "pyra-L4E":
+      engine = { ...thirds(pyraSolved, pyraApply, pyraIsSolved, THIRD_AUFS, THIRD_AUFS), endsSolved: true };
+      break;
+    case "skewb-corners":
+      engine = thirds(skewbSolved, skewbApply, skewbCornersSolved, Y_TURNS, [""]);
+      break;
+    case "skewb-L5C":
+      engine = { ...thirds(skewbSolved, skewbApply, skewbIsSolved, Y_TURNS, [""]), endsSolved: true };
+      break;
+    case "fto-corners":
+      // The turn that lines the top up belongs to the next look, so it doesn't count against this one.
+      engine = thirds(ftoSolved, ftoApply, (s) => THIRD_AUFS.some((u) => ftoTriplesLeft(ftoApply(s, u))), THIRD_AUFS, [""]);
+      break;
+    case "fto-centers":
+      engine = { ...thirds(ftoSolved, ftoApply, ftoIsSolved, THIRD_AUFS, THIRD_AUFS), endsSolved: true };
       break;
     default:
       engine =

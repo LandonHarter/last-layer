@@ -24,7 +24,9 @@ export type StackmatStatus =
   /** Right hand down. */
   | "R"
   /** Both hands down, not ready yet. */
-  | "C";
+  | "C"
+  /** A status we don't know. The time is still good (it has its own checksum). */
+  | "?";
 
 export type StackmatPacket = { status: StackmatStatus; ms: number };
 
@@ -36,13 +38,52 @@ export function parsePacket(bytes: number[]): StackmatPacket | null {
   const n = bytes.length;
   if ((n !== 9 && n !== 10) || bytes[n - 2] !== 0x0a || bytes[n - 1] !== 0x0d) return null;
   const status = String.fromCharCode(bytes[0]);
-  if (!STATUSES.has(status)) return null;
+  // A 6-digit packet that lost its status byte looks like a 5-digit one with a wrong, larger time.
+  if (status >= "0" && status <= "9") return null;
   const digits = bytes.slice(1, n - 3).map((b) => b - 0x30);
   if (digits.some((d) => d < 0 || d > 9)) return null;
   if (bytes[n - 3] !== 64 + digits.reduce((a, b) => a + b, 0)) return null;
   const [m, s1, s2, f1, f2, f3 = 0] = digits;
   if (s1 > 5) return null;
-  return { status: status as StackmatStatus, ms: m * 60000 + (s1 * 10 + s2) * 1000 + f1 * 100 + f2 * 10 + f3 };
+  return { status: STATUSES.has(status) ? (status as StackmatStatus) : "?", ms: m * 60000 + (s1 * 10 + s2) * 1000 + f1 * 100 + f2 * 10 + f3 };
+}
+
+/**
+ * The latest packet, when the time on the mat last changed, and the time it last stopped at,
+ * kept until the mat goes back below it: until then that solve is still on the display.
+ */
+export type MatReading = { packet: StackmatPacket; changedAt: number; stoppedMs: number | null };
+export type MatEvent = "running" | "stopped" | "reset" | "ready" | "holding" | "idle";
+
+/** A clock that shows the same time for this long has stopped, whatever the status says. */
+const FROZEN_MS = 350;
+
+/**
+ * What a packet means, given the one before it and whether we think the clock is running.
+ * Timers disagree on the status they send once stopped (some go straight to "I", or keep
+ * the running one), so the time decides: it runs while it changes, and only zero is a reset.
+ */
+export function readMat(prev: MatReading | null, packet: StackmatPacket, at: number, running: boolean): { event: MatEvent; reading: MatReading } {
+  const { status, ms } = packet;
+  const changed = prev === null || ms !== prev.packet.ms;
+  // Within a hundredth is the same time, sent with fewer digits.
+  const last = prev?.stoppedMs ?? null;
+  const stoppedMs = last !== null && ms > last - 10 ? last : null;
+  const reading: MatReading = { packet, changedAt: changed ? at : prev.changedAt, stoppedMs };
+  const event = (): MatEvent => {
+    if (ms > 0 && prev !== null && stoppedMs === null && status !== "S" && (ms > prev.packet.ms || (status === " " && changed))) return "running";
+    if (running) {
+      if (ms === 0) return "reset";
+      // A repeated packet alone doesn't stop a clock that says it's running.
+      if ((status === " " || status === "?") && at - reading.changedAt < FROZEN_MS) return "running";
+      return "stopped";
+    }
+    if (status === "A") return "ready";
+    return status === "L" || status === "R" || status === "C" ? "holding" : "idle";
+  };
+  const result = event();
+  if (result === "stopped") reading.stoppedMs = ms;
+  return { event: result, reading };
 }
 
 /** Build a packet's bytes, for tests. */

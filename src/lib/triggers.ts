@@ -62,7 +62,8 @@ const MEGA_TRIGGERS = TRIGGERS.filter((t) => t.moves.every((m) => !m.includes("2
 /** Break an algorithm into chunks to learn one at a time: named triggers where they fit. */
 export function chunkAlg(alg: string, notation: Notation = "cube"): Chunk[] {
   if (notation === "sq1" || looksSq1(alg)) return sq1Chunks(alg);
-  const triggers = notation === "megaminx" ? MEGA_TRIGGERS : TRIGGERS;
+  // R U R' U' does something else on a puzzle that turns in thirds, so nothing has a name there.
+  const triggers = notation === "thirds" ? [] : notation === "megaminx" ? MEGA_TRIGGERS : TRIGGERS;
   const moves = splitMoves(alg);
   const chunks: Chunk[] = [];
   let run: string[] = [];
@@ -150,6 +151,8 @@ export type Tip = { text: string; caseId?: string };
  */
 export function relatives(target: Alg, mainOf: (a: Alg) => string): { alg: Alg; how: "mirror" | "inverse" }[] {
   const out: { alg: Alg; how: "mirror" | "inverse" }[] = [];
+  // Blind cases are pairs of letters: the inverse is the pair swapped, and mirrors change the buffer.
+  if (target.puzzle.endsWith("-bld")) return out;
   for (const other of ALGS) {
     if (other.set !== target.set || other.id === target.id) continue;
     const main = mainOf(other);
