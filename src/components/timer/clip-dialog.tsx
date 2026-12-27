@@ -62,6 +62,7 @@ export function ClipDialog({ solve, open, onOpenChange, onDeleted }: { solve: So
   if (local?.recording) status = local.save === "queued" ? "Still filming. It will be saved when it stops." : "Still filming the last few seconds…";
   else if (local?.save === "saving") status = `Saving… ${Math.round(local.progress * 100)}%`;
   else if (local?.save === "error") status = <span className="text-missed">{local.error}</span>;
+  else if (local?.save === "black") status = <span className="text-missed">Not saved: the video is all black. Is the camera covered?</span>;
   else if (local && !isSaved) status = "Not saved. Starting the next solve drops it.";
   else if (isSaved) status = "Saved to your account.";
 
@@ -86,7 +87,7 @@ export function ClipDialog({ solve, open, onOpenChange, onDeleted }: { solve: So
         <div className="flex flex-wrap items-center gap-2">
           {local && !isSaved && local.save !== "saving" && local.save !== "queued" &&
             (signedIn() ? (
-              <Button onClick={saveLast}>{local.save === "error" ? "Try again" : "Save clip"}</Button>
+              <Button onClick={saveLast}>{local.save === "error" ? "Try again" : local.save === "black" ? "Save anyway" : "Save clip"}</Button>
             ) : (
               <Button variant="outline" onClick={() => signInWithGoogle()}>
                 Sign in to save clips

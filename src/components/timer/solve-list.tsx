@@ -31,6 +31,7 @@ export function SolveList({
   event = "3x3",
   onDelete,
   pauseMs,
+  readOnly = false,
 }: {
   solves: Solve[];
   times: number[];
@@ -38,6 +39,8 @@ export function SolveList({
   onDelete: (s: Solve) => void;
   /** Slow practice sessions: what counts as a pause, for each solve's line. */
   pauseMs?: number;
+  /** A past day of Daily: rows open, but nothing in them can be changed. */
+  readOnly?: boolean;
 }) {
   const { format, unit, puzzle } = EVENTS[event];
   // Events ranked by a mean of 3 list that instead; multi-blind has no average.
@@ -85,7 +88,7 @@ export function SolveList({
                     {solve.inspectionMs !== undefined && `. Inspection ${formatMs(solve.inspectionMs, 1)} s`}
                   </p>
                   {pauseMs !== undefined && slowLine(solve, pauseMs) && <p className="text-xs text-muted-foreground tabular-nums">{slowLine(solve, pauseMs)}</p>}
-                  {puzzle === "3x3" && unit === "time" && !EVENTS[event].blind && (
+                  {!readOnly && puzzle === "3x3" && unit === "time" && !EVENTS[event].blind && (
                     <div className="-ml-2.5 flex items-center gap-1">
                       <CasePicker solve={solve} step="oll" />
                       <CasePicker solve={solve} step="pll" />
@@ -105,12 +108,12 @@ export function SolveList({
                       )}
                     </div>
                   )}
-                  <div className="flex items-center justify-between gap-2">
+                  {!readOnly && <div className="flex items-center justify-between gap-2">
                     {solve.cubesTried !== undefined ? <MultiResult solve={solve} /> : <PenaltyToggle solve={solve} />}
                     <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-missed" onClick={() => onDelete(solve)}>
                       Delete
                     </Button>
-                  </div>
+                  </div>}
                 </PopoverContent>
               </Popover>
             </li>

@@ -1,16 +1,19 @@
 /**
- * Daily averages: once a day you start a daily on the Timer, and the next N
- * solves in that session are tagged with `daily: N`. Grouping them by local
- * calendar day gives one average per day, so progress reads by date rather
- * than by how many solves you happened to do. Pure functions, no React.
+ * The Daily session: solves grouped by local calendar day, so progress reads by
+ * date rather than by how many solves you happened to do. A day's solves come
+ * from the Daily session of an event, plus old solves tagged `daily: N` by the
+ * daily averages it replaced (`dailySolves` in `solves.ts` picks them). Pure
+ * functions, no React, and no runtime import of `solves.ts` (the server uses this).
  */
 
 import { resultValue } from "./events";
 import type { Solve } from "./solves";
-import { averageOf, linearRegression, mean, trimmedAverage } from "./stats";
+import { averageOf, bestAverage, linearRegression, trimmedAverage } from "./stats";
 
+/** Sizes the old daily averages came in: the values `Solve.daily` may have. */
 export const DAILY_SIZES = [5, 12, 25, 50];
-export const DEFAULT_DAILY_SIZE = 12;
+/** Solves a day needs for an average, and to keep the streak going. */
+export const DAILY_MIN = 5;
 
 const DAY_MS = 86400000;
 
@@ -32,25 +35,27 @@ export function shiftDay(key: string, offset: number): string {
   return dayKey(new Date(y, m - 1, d + offset).getTime());
 }
 
-export type DailyRun = {
-  day: string;
-  size: number;
-  /** The solves that count, oldest first: at most `size` of them. */
-  solves: Solve[];
-  /** Times that count, ms with penalties (DNF is Infinity). */
-  times: number[];
-  done: boolean;
-  /** The aoN once done, otherwise null. */
+/** The ways to put one number on a day. Each is null without enough solves, and Infinity for a DNF. */
+export type DailyScores = {
+  /** Trimmed average of every solve, from `DAILY_MIN` solves up. */
   average: number | null;
-  /** Average of what's done so far (trimmed from 5 solves), for a run in progress. */
-  soFar: number | null;
+  bestAo5: number | null;
+  bestAo12: number | null;
+  firstAo12: number | null;
 };
 
-/** One run per day for a session, oldest day first. */
-export function dailyRuns(solves: Solve[], session: string): DailyRun[] {
+export type DailyDay = DailyScores & {
+  day: string;
+  /** Oldest first. */
+  solves: Solve[];
+  /** Results that count, with penalties (DNF is Infinity). */
+  times: number[];
+};
+
+/** Days with at least one solve, oldest first. */
+export function dailyDays(solves: Solve[]): DailyDay[] {
   const byDay = new Map<string, Solve[]>();
   for (const s of solves) {
-    if (s.session !== session || !s.daily) continue;
     const key = dayKey(s.at);
     const list = byDay.get(key);
     if (list) list.push(s);
@@ -60,25 +65,25 @@ export function dailyRuns(solves: Solve[], session: string): DailyRun[] {
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([day, list]) => {
       list.sort((a, b) => a.at - b.at);
-      const size = list[0].daily!;
-      const kept = list.slice(0, size);
-      const times = kept.map(resultValue);
-      const done = kept.length >= size;
-      const finite = times.filter(Number.isFinite);
-      const soFar = times.length >= 5 ? trimmedAverage(times) : finite.length ? mean(finite) : null;
-      return { day, size, solves: kept, times, done, average: done ? averageOf(times, size) : null, soFar };
+      const times = list.map(resultValue);
+      return {
+        day,
+        solves: list,
+        times,
+        average: times.length >= DAILY_MIN ? trimmedAverage(times) : null,
+        bestAo5: bestAverage(times, 5)?.value ?? null,
+        bestAo12: bestAverage(times, 12)?.value ?? null,
+        firstAo12: averageOf(times.slice(0, 12), 12),
+      };
     });
 }
 
-/** Today's run, if one has started. */
-export const todayRun = (runs: DailyRun[], now = Date.now()) => (runs.at(-1)?.day === dayKey(now) ? runs.at(-1)! : null);
-
 /**
- * Days in a row with a finished daily, up to today. A day that isn't over yet
- * doesn't break it: with today not done, the streak counts back from yesterday.
+ * Days in a row with at least `DAILY_MIN` solves, up to today. A day that isn't
+ * over yet doesn't break it: with today short, the streak counts back from yesterday.
  */
-export function dailyStreak(runs: DailyRun[], now = Date.now()): number {
-  const done = new Set(runs.filter((r) => r.done).map((r) => r.day));
+export function dailyStreak(days: DailyDay[], now = Date.now()): number {
+  const done = new Set(days.filter((d) => d.solves.length >= DAILY_MIN).map((d) => d.day));
   let day = dayKey(now);
   if (!done.has(day)) day = shiftDay(day, -1);
   let n = 0;
@@ -89,35 +94,35 @@ export function dailyStreak(runs: DailyRun[], now = Date.now()): number {
   return n;
 }
 
-/** Finished dailies with a real (non-DNF) average. */
-export const finishedRuns = (runs: DailyRun[]) => runs.filter((r): r is DailyRun & { average: number } => r.average !== null && Number.isFinite(r.average));
+/** Days with a real (non-DNF) average. */
+export const scoredDays = (days: DailyDay[]) => days.filter((d): d is DailyDay & { average: number } => d.average !== null && Number.isFinite(d.average));
 
 /**
- * Least-squares line through the daily averages against the date (x in epoch ms),
- * with the change per week and where the line will be 30 days after the last daily.
- * Null with fewer than 3 dailies on different days.
+ * Least-squares line through the days' averages against the date (x in epoch ms),
+ * with the change per week and where the line will be 30 days after the last day.
+ * Null with fewer than 3 days.
  */
-export function dailyTrend(runs: DailyRun[]) {
-  const done = finishedRuns(runs);
+export function dailyTrend(days: DailyDay[]) {
+  const done = scoredDays(days);
   const fit = linearRegression(
-    done.map((r) => dayStart(r.day)),
-    done.map((r) => r.average),
+    done.map((d) => dayStart(d.day)),
+    done.map((d) => d.average),
   );
   if (!fit) return null;
   const last = dayStart(done.at(-1)!.day);
   return { ...fit, perWeek: fit.slope * 7 * DAY_MS, projected: fit.intercept + fit.slope * (last + 30 * DAY_MS) };
 }
 
-/** How the latest finished daily compares: a best daily, and the change from the daily before it. */
-export function dailyBadges(runs: DailyRun[]) {
-  const done = finishedRuns(runs);
+/** How the latest day with an average compares: a best day, and the change from the one before it. */
+export function dailyBadges(days: DailyDay[]) {
+  const done = scoredDays(days);
   const latest = done.at(-1);
   if (!latest) return null;
   const before = done.slice(0, -1);
   const previous = before.at(-1) ?? null;
   return {
     latest,
-    isBest: before.length > 0 && before.every((r) => latest.average < r.average),
+    isBest: before.length > 0 && before.every((d) => latest.average < d.average),
     previous,
     /** Negative is faster. */
     change: previous ? latest.average - previous.average : null,

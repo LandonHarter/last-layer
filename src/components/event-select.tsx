@@ -14,6 +14,7 @@ export function EventSelect({
   size,
   align,
   className,
+  events,
 }: {
   value: TimerEvent;
   onChange: (e: TimerEvent) => void;
@@ -21,6 +22,8 @@ export function EventSelect({
   size?: "sm" | "default";
   align?: "start" | "center" | "end";
   className?: string;
+  /** Offer only these; every event by default. */
+  events?: TimerEvent[];
 }) {
   return (
     <Select items={ITEMS} value={value} onValueChange={(v) => v && onChange(v as TimerEvent)}>
@@ -28,7 +31,7 @@ export function EventSelect({
         <SelectValue />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false} align={align} className="w-auto min-w-(--anchor-width)">
-        {EVENT_GROUPS.map((g) => (
+        {EVENT_GROUPS.map((g) => ({ ...g, events: g.events.filter((e) => !events || events.includes(e)) })).filter((g) => g.events.length > 0).map((g) => (
           <SelectGroup key={g.label}>
             <SelectLabel>{g.label}</SelectLabel>
             {g.events.map((e) => (

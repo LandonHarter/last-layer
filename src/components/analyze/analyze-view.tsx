@@ -193,8 +193,13 @@ function markOutliers(samples: Omit<Sample, "excluded">[], rule: OutlierRule): S
 // Timer
 
 function TimerAnalysis() {
-  const data = useTimerData();
-  // Null until you pick; then the first session is used.
+  const all = useTimerData();
+  // An event you only looked at in Daily has a session with nothing in it yet.
+  const data = useMemo(() => {
+    const used = new Set(all.solves.map((s) => s.session));
+    return { ...all, sessions: all.sessions.filter((s) => !s.daily || used.has(s.id)) };
+  }, [all]);
+  // Null until you pick; then the first session with solves is used.
   const [picked, setPicked] = useState<string[] | null>(null);
   const [oll, setOll] = useState("all");
   const [pll, setPll] = useState("all");
@@ -204,8 +209,11 @@ function TimerAnalysis() {
   const sessionName = useMemo(() => new Map(data.sessions.map((s) => [s.id, s.name])), [data.sessions]);
   const selected = useMemo(() => {
     const ids = (picked ?? []).filter((id) => sessionName.has(id));
-    return ids.length ? ids : data.sessions.slice(0, 1).map((s) => s.id);
-  }, [picked, sessionName, data.sessions]);
+    if (ids.length) return ids;
+    const used = new Set(data.solves.map((s) => s.session));
+    const first = data.sessions.find((s) => used.has(s.id)) ?? data.sessions[0];
+    return first ? [first.id] : [];
+  }, [picked, sessionName, data]);
   const inSessions = useMemo(() => new Set(selected), [selected]);
   // Times, move counts and multi-blind points don't mix in one chart: times win, and the rest are looked at alone.
   const unitOf = useMemo(() => new Map(data.sessions.map((s) => [s.id, sessionUnit(s)])), [data.sessions]);
@@ -229,7 +237,7 @@ function TimerAnalysis() {
     }
     return [...bySession.values()].flatMap((list) => inRange(list, range));
   }, [data.solves, oll, pll, range]);
-  // Time cubing follows the session filter only; with several sessions it adds them up.
+  // Slow practice follows the session filter only.
   const practiceSolves = useMemo(() => data.solves.filter((s) => inSessions.has(s.session)), [data.solves, inSessions]);
   // Only offer cases you've tagged a solve with.
   const tagged = useMemo(() => {
@@ -259,8 +267,6 @@ function TimerAnalysis() {
   if (!data.solves.length) return <Empty text="No solves yet. Time a few and they'll show up here." href="/timer" action="Open the Timer" />;
 
   const excluded = samples.filter((s) => s.excluded).length;
-  // Dailies are per event, so with several sessions picked show the first one.
-  const dailySession = selected[0] ?? data.current;
   // Slow practice sessions say so, since their times aren't comparable with normal ones.
   const sessionItems = data.sessions.map((s) => ({ value: s.id, label: s.slow ? `${s.name} (slow)` : s.name }));
   const sessionsLabel = selected.length === 1 ? (sessionName.get(selected[0]) ?? "this session") : selected.length === data.sessions.length ? "all sessions" : `${selected.length} sessions`;
@@ -283,10 +289,8 @@ function TimerAnalysis() {
           {unit === "time" ? "Fewest moves and multi-blind sessions aren't measured in time, so they're left out below." : "Multi-blind sessions are left out below."} Pick one on its own to see it.
         </p>
       )}
-      {unit === "time" && data.solves.some((s) => s.daily) && (
-        <DailySection solves={data.solves} session={dailySession} sessionName={sessionName.get(dailySession) ?? "this session"} />
-      )}
-      <PracticeSection solves={practiceSolves} sessionName={sessionsLabel} />
+      <DailySection solves={data.solves} sessions={data.sessions} near={selected[0]} />
+      <PracticeSection solves={data.solves} sessions={data.sessions} />
       <SlowPracticeSection solves={practiceSolves} sessions={data.sessions} />
       <AlgSpeedSection solves={solves} />
       <MemoSection solves={solves} />

@@ -13,7 +13,8 @@ import { CLIP_MAX_BYTES } from "./clip";
  */
 
 export type CameraStatus = "off" | "starting" | "on" | "blocked" | "error";
-export type SaveStatus = "no" | "queued" | "saving" | "saved" | "error";
+/** `black`: not saved, because the picture is black all through (a covered camera). */
+export type SaveStatus = "no" | "queued" | "saving" | "saved" | "error" | "black";
 
 type Clip = {
   solveId: string | null;
@@ -237,7 +238,7 @@ function dropLast() {
 // ---------------------------------------------------------------------------
 // Saving
 
-/** Save the last clip to the account (once it has finished filming). */
+/** Save the last clip to the account (once it has finished filming). A clip already found to be black is saved as it is. */
 export function saveLast() {
   const clip = last;
   if (!clip || !clip.solveId || clip.save === "saving" || clip.save === "saved") return;
@@ -245,10 +246,10 @@ export function saveLast() {
     clip.save = "queued";
     return emit();
   }
-  upload(clip);
+  upload(clip, clip.save === "black");
 }
 
-async function upload(clip: Clip) {
+async function upload(clip: Clip, evenBlack = false) {
   const solveId = clip.solveId;
   const blob = clip.blob;
   if (!solveId || !blob) return;
@@ -262,6 +263,11 @@ async function upload(clip: Clip) {
   clip.save = "saving";
   clip.progress = 0;
   emit();
+  if (!evenBlack && (await isBlack(blob, clip.stoppedAt - clip.startedAt))) {
+    clip.save = "black";
+    if (clip !== last) clip.blob = null;
+    return emit();
+  }
   try {
     const start = await fetch("/api/clips", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ solveId, mime: clip.mime, bytes: blob.size }) });
     if (!start.ok) return fail((await start.json().catch(() => null))?.error ?? "Couldn't start the upload.");
@@ -285,6 +291,15 @@ async function upload(clip: Clip) {
     savePoster(solveId, blob, clip.stopMs ?? Math.max(0, clip.stoppedAt - clip.startedAt - 3000));
   } catch {
     fail("Upload failed. Check your connection and try again.");
+  }
+}
+
+/** Whether the camera was covered. If the check itself fails, the clip counts as fine. */
+async function isBlack(blob: Blob, durationMs: number) {
+  try {
+    return await (await import("./export")).isBlackClip(blob, durationMs);
+  } catch {
+    return false;
   }
 }
 

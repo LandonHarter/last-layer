@@ -26,14 +26,16 @@ import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { dailyRuns, todayRun } from "@/lib/daily";
+import { dailyDays } from "@/lib/daily";
 import { EVENTS, MAX_MULTI_CUBES, multiLimitMs, smartCubeEvent, splitScrambles, type TimerEvent } from "@/lib/events";
 import { cubeSize } from "@/lib/scramble";
 import { useScrambler } from "@/lib/use-solver";
+import { useToday } from "@/lib/use-today";
 import { readMat, type MatReading, type StackmatPacket } from "@/lib/stackmat";
 import { useAudioInputs, useStackmat, type StackmatConnection } from "@/lib/use-stackmat";
 import {
   addSolve,
+  dailySolves,
   deleteSolve,
   effectiveMs,
   formatMs,
@@ -93,20 +95,19 @@ const CONNECTION: Record<StackmatConnection, string> = {
 export function TimerView() {
   const data = useTimerData();
   const settings = useTimerSettings();
-  const solves = useMemo(() => data.solves.filter((s) => s.session === data.current), [data]);
   const session = data.sessions.find((s) => s.id === data.current);
   const event = sessionEvent(session);
+  // Daily shows one day at a time: today, unless you step back to an earlier day in the sidebar.
+  const today = useToday();
+  const days = useMemo(() => (session?.daily ? dailyDays(dailySolves(data, event)) : null), [data, session, event]);
+  const solves = useMemo(() => (days ? (days.find((d) => d.day === today)?.solves ?? []) : data.solves.filter((s) => s.session === data.current)), [data, days, today]);
+  const [viewed, setViewed] = useState<{ session: string; day: string } | null>(null);
+  const pastDay = days && viewed?.session === data.current && viewed.day !== today ? days.find((d) => d.day === viewed.day) : undefined;
   const info = EVENTS[event];
   const { puzzle, unit, blind } = info;
   const cubes = unit === "multi" ? Math.min(MAX_MULTI_CUBES, Math.max(2, settings.multiCubes)) : 1;
   const slow = useMemo(() => sessionSlow(session), [session]);
   const times = useMemo(() => solves.map(effectiveMs), [solves]);
-  const runs = useMemo(() => dailyRuns(data.solves, data.current), [data]);
-  // "Start daily" waits for the next solve; it belongs to the session it was pressed in.
-  const [armed, setArmed] = useState<{ session: string; size: number } | null>(null);
-  const armedSize = armed?.session === data.current ? armed.size : null;
-  const armedRef = useRef(armedSize);
-  armedRef.current = armedSize;
 
   const cube = useSmartCube();
   const cubeInput = settings.input === "cube";
@@ -176,16 +177,6 @@ export function TimerView() {
   const slowPractice = useSlowPractice({ sessionId: data.current, slow, phase, startRef, beatOnFirstTurn: cubeTrack && !cubeLive, tracked: cubeTrack });
   const slowRef = useRef(slowPractice);
   slowRef.current = slowPractice;
-
-  /** The daily size to tag the solve being saved with: today's run until it's full, or a freshly started one. */
-  const dailyTag = useCallback((): number | undefined => {
-    const d = getTimerData();
-    const run = todayRun(dailyRuns(d.solves, d.current));
-    if (run) return run.done ? undefined : run.size;
-    if (armedRef.current === null) return undefined;
-    setArmed(null);
-    return armedRef.current;
-  }, []);
 
   // Scrambles are random, so make the first one on the client to keep hydration stable.
   // Another event, or another number of multi-blind cubes, needs its own.
@@ -277,19 +268,20 @@ export function TimerView() {
       scramble: scrambleRef.current,
       at: Date.now(),
       inspectionMs,
-      daily: dailyTag(),
       bpm: slowRef.current.bpmNow(),
       ...extra,
     });
     slowRef.current.solved(solve);
     const set = settingsRef.current;
     if (set.videoOn) {
+      // Daily compares with every day, or each day's first solve would be its best.
       const session = getTimerData().solves.filter((s) => s.session === solve.session);
       stopRecording(solve.id, set.videoTailMs, signedIn() && autoSave(set, solve, session));
     }
     setLastId(solve.id);
+    setViewed(null);
     newScramble(solved, tried);
-  }, [setPhase, setInspectStart, setMemo, newScramble, dailyTag]);
+  }, [setPhase, setInspectStart, setMemo, newScramble]);
 
   /** A tap or key while the clock runs: the end of the memo on a blind solve, otherwise the stop. */
   const tapRunning = useCallback(() => {
@@ -304,12 +296,13 @@ export function TimerView() {
     (t: TypedTime) => {
       const { event: e, cubes: tried } = eventRef.current;
       const multi = EVENTS[e].unit === "multi" ? { cubesTried: tried, cubesSolved: tried } : {};
-      const solve = addSolve({ ...t, ...multi, scramble: scrambleRef.current, at: Date.now(), daily: dailyTag() });
+      const solve = addSolve({ ...t, ...multi, scramble: scrambleRef.current, at: Date.now() });
       setLastId(solve.id);
+      setViewed(null);
       newScramble(e, tried);
       toast(`Added ${formatSolve(solve)}`, { action: { label: "Undo", onClick: () => deleteSolve(solve.id) } });
     },
-    [newScramble, dailyTag],
+    [newScramble],
   );
 
   /** Save a fewest moves result worked out on paper. */
@@ -317,6 +310,7 @@ export function TimerView() {
     (moves: number | null) => {
       const solve = addSolve({ ms: 0, penalty: moves === null ? "dnf" : "none", moveCount: moves ?? 0, scramble: scrambleRef.current, at: Date.now() });
       setLastId(solve.id);
+      setViewed(null);
       newScramble(eventRef.current.event, 1);
       toast(`Added ${formatSolve(solve)}${moves === null ? "" : " moves"}`, { action: { label: "Undo", onClick: () => deleteSolve(solve.id) } });
     },
@@ -735,6 +729,11 @@ export function TimerView() {
                   {recorder.camera === "blocked" ? "Allow the camera to film your solves." : "Couldn't open the camera. Pick another in Settings."}
                 </p>
               )}
+              {filming && recorder.camera === "on" && recorder.last?.save === "black" && (
+                <p className="mt-1 text-sm text-missed" aria-live="polite">
+                  Clip not saved: the video is all black. Is the camera covered?
+                </p>
+              )}
               {last && puzzle === "3x3" && unit === "time" && !blind && (
                 <div className="pointer-events-auto mt-1 flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
                   <CasePicker solve={last} step="oll" />
@@ -760,10 +759,18 @@ export function TimerView() {
         aria-label="Session"
         className={cn("flex flex-col gap-5 border-t border-border px-4 py-6 sm:px-6 lg:col-start-3 lg:max-h-[calc(100svh-var(--header-h))] lg:border-t-0 lg:border-l", hideWhileTiming)}
       >
-        {unit === "time" && <DailyCard runs={runs} armed={armedSize} onArm={(size) => setArmed(size === null ? null : { session: data.current, size })} />}
+        {days && <DailyCard days={days} today={today} shown={pastDay?.day ?? today} onShow={(day) => setViewed({ session: data.current, day })} unit={unit} />}
         {slow && <SlowStats solves={solves} slow={slow} />}
-        <SessionStats times={times} event={event} solves={solves} />
-        <SolveList solves={solves} times={times} event={event} onDelete={removeSolve} pauseMs={slow?.pauseMs} />
+        <SessionStats times={pastDay?.times ?? times} event={event} solves={pastDay?.solves ?? solves} />
+        <SolveList
+          key={pastDay?.day}
+          solves={pastDay?.solves ?? solves}
+          times={pastDay?.times ?? times}
+          event={event}
+          onDelete={removeSolve}
+          pauseMs={slow?.pauseMs}
+          readOnly={!!pastDay}
+        />
       </aside>
       {replaying && last?.moves && <SolveReplay solve={last} open onOpenChange={setReplaying} />}
       {watching && last && <ClipDialog solve={last} open onOpenChange={setWatching} />}

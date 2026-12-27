@@ -13,6 +13,7 @@ import { EVENTS, eventName, type TimerEvent } from "@/lib/events";
 import {
   addSession,
   deleteSession,
+  openDaily,
   renameSession,
   restoreSession,
   sessionEvent,
@@ -24,6 +25,9 @@ import {
 } from "@/lib/solves";
 import { DEFAULT_SLOW } from "@/lib/slow";
 import { cn } from "@/lib/utils";
+
+/** Daily is one entry in the lists, whichever event it's on. */
+const DAILY = "daily";
 
 const KIND_ITEM = "px-2.5 aria-pressed:bg-foreground aria-pressed:text-background";
 
@@ -59,18 +63,23 @@ export function SessionPicker() {
   const data = useTimerData();
   const [open, setOpen] = useState(false);
   const current = data.sessions.find((s) => s.id === data.current);
-  const items = data.sessions.map((s) => ({ value: s.id, label: s.name }));
+  const normal = data.sessions.filter((s) => !s.daily);
+  const items = [{ value: DAILY, label: "Daily" }, ...normal.map((s) => ({ value: s.id, label: s.name }))];
 
   return (
     <div className="flex items-center gap-1">
-      <Select items={items} value={data.current} onValueChange={(v) => v && setCurrentSession(v as string)}>
+      <Select items={items} value={current?.daily ? DAILY : data.current} onValueChange={(v) => v && (v === DAILY ? openDaily() : setCurrentSession(v as string))}>
         <SelectTrigger size="sm" className="min-w-28" aria-label="Session">
           <SelectValue />
           {current?.slow && <SlowTag />}
-          <span className="text-muted-foreground">{eventName(sessionEvent(current))}</span>
+          {!current?.daily && <span className="text-muted-foreground">{eventName(sessionEvent(current))}</span>}
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false} align="start" className="w-auto min-w-(--anchor-width)">
-          {data.sessions.map((s) => (
+          <SelectItem value={DAILY}>
+            Daily
+            <span className="ml-auto pl-4 text-muted-foreground">New every day</span>
+          </SelectItem>
+          {normal.map((s) => (
             <SelectItem key={s.id} value={s.id}>
               {s.name}
               {s.slow && <SlowTag />}
@@ -79,16 +88,27 @@ export function SessionPicker() {
           ))}
         </SelectContent>
       </Select>
+      {current?.daily && <EventSelect size="sm" className="w-auto" value={sessionEvent(current)} onChange={openDaily} />}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Manage sessions" className="text-muted-foreground" />}>
           <SlidersHorizontalIcon />
         </PopoverTrigger>
         <PopoverContent className="w-[min(22rem,calc(100vw-2rem))] gap-5 p-4">
-          {current && <CurrentSession key={current.id} session={current} />}
+          {current?.daily && <AboutDaily />}
+          {current && !current.daily && <CurrentSession key={current.id} session={current} />}
           <NewSession onDone={() => setOpen(false)} />
           <SessionList />
         </PopoverContent>
       </Popover>
+    </div>
+  );
+}
+
+function AboutDaily() {
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-sm font-medium">Daily</p>
+      <p className="text-xs text-muted-foreground">Starts empty at midnight, for solves that don&apos;t belong anywhere else. Past days are kept, and each event has its own.</p>
     </div>
   );
 }
@@ -171,7 +191,7 @@ function SessionList() {
     <div className="flex flex-col gap-1 border-t border-border pt-4">
       <p className="mb-1 text-sm font-medium">All sessions</p>
       <ul className="-mx-2 flex max-h-56 flex-col overflow-y-auto">
-        {data.sessions.map((s) => {
+        {data.sessions.filter((s) => !s.daily).map((s) => {
           const count = data.solves.filter((x) => x.session === s.id).length;
           const asking = confirming === s.id;
           return (

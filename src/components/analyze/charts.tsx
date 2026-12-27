@@ -144,7 +144,7 @@ export function TipRow({ value, label, swatch }: { value: string; label: string;
 export function Legend({ items }: { items: { label: string; swatch: string; kind?: "line" | "dot" | "bar"; checked?: boolean; onToggle?: () => void }[] }) {
   return (
     <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-      {items.map((item) => {
+      {items.map((item, i) => {
         const key = (
           <span
             className={cn(
@@ -155,7 +155,7 @@ export function Legend({ items }: { items: { label: string; swatch: string; kind
           />
         );
         return (
-          <li key={item.label}>
+          <li key={i}>
             {item.onToggle ? (
               <button
                 type="button"
@@ -206,7 +206,7 @@ export type TrendPoint = {
   title: string;
 };
 
-export type TrendLine = { id: string; label: string; stroke: string; swatch: string; values: (number | null)[] };
+export type TrendLine = { id: string; label: string; stroke: string; swatch: string; values: (number | null)[]; /** Fill class: also mark each value with a dot, so one with gaps either side still shows. */ dot?: string };
 
 function roundedColumn(cx: number, w: number, top: number, base: number) {
   const r = Math.min(4, base - top, w / 2);
@@ -380,6 +380,15 @@ export function TrendChart({
         {lines.map((l) => (
           <path key={l.id} d={path(l.values)} fill="none" className={l.stroke} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         ))}
+        {lines.map(
+          (l) =>
+            l.dot &&
+            l.values.map((v, i) =>
+              v === null || !Number.isFinite(v) ? null : (
+                <circle key={`${l.id}-${i}`} cx={x(points[i].x)} cy={y(v)} r={i === index ? dotR + 1 : dotR - 1} className={cn(l.dot, "stroke-card")} strokeWidth={1} />
+              ),
+            ),
+        )}
         <rect
           x={M.left}
           y={M.top}
@@ -405,7 +414,7 @@ export type CalendarDay = {
   at: number;
   /** ms; null for nothing that day or not finished, Infinity for a DNF. */
   value: number | null;
-  /** Started but not finished. */
+  /** Too few solves for an average. */
   partial?: boolean;
   title: string;
   detail?: string;
@@ -536,20 +545,22 @@ export function CalendarHeatmap({
       </Frame>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
         <span className="flex items-center gap-1.5">
-          Slower
+          {higher === "darker" ? "Less" : "Slower"}
           {LEVEL_OPACITY.map((o) => (
             <svg key={o} width={CELL} height={CELL} aria-hidden>
               <rect width={CELL} height={CELL} rx={3} className="fill-chart-1" fillOpacity={o} />
             </svg>
           ))}
-          Faster
+          {higher === "darker" ? "More" : "Faster"}
         </span>
-        <span className="flex items-center gap-1.5">
-          <svg width={CELL} height={CELL} aria-hidden>
-            <rect x={0.75} y={0.75} width={CELL - 1.5} height={CELL - 1.5} rx={3} className="fill-card stroke-chart-1" strokeWidth={1.5} />
-          </svg>
-          Not finished
-        </span>
+        {higher === "lighter" && (
+          <span className="flex items-center gap-1.5">
+            <svg width={CELL} height={CELL} aria-hidden>
+              <rect x={0.75} y={0.75} width={CELL - 1.5} height={CELL - 1.5} rx={3} className="fill-card stroke-chart-1" strokeWidth={1.5} />
+            </svg>
+            Under 5 solves
+          </span>
+        )}
       </div>
     </div>
   );
@@ -882,6 +893,107 @@ export function GroupBarChart({
             {i % every === 0 && (
               <text x={cx} y={height - M.bottom + 18} textAnchor="middle" className="fill-muted-foreground">
                 {grp.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </Frame>
+  );
+}
+
+export type StackSeries = { key: string; label: string; fill: string; swatch: string };
+export type StackBar = { label: string; values: Record<string, number>; note?: string };
+
+/** Columns split into segments, the first series at the bottom. Pair it with a `Legend`. */
+export function StackedBarChart({
+  bars,
+  series,
+  height = 240,
+  valueFormat,
+  yFormat,
+  label,
+}: {
+  bars: StackBar[];
+  series: StackSeries[];
+  height?: number;
+  valueFormat: (v: number) => string;
+  yFormat: (v: number) => string;
+  label: string;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const stacks = bars.map((bar) => {
+    let total = 0;
+    const segments = series.flatMap((s) => {
+      const value = bar.values[s.key] ?? 0;
+      if (value <= 0) return [];
+      const from = total;
+      total += value;
+      return [{ ...s, value, from, to: total }];
+    });
+    return { ...bar, segments, total };
+  });
+  const top = Math.max(1, ...stacks.map((s) => s.total)) * 1.08;
+  const y = linear(0, top, height - M.bottom, M.top);
+  const slot = (width - M.left - M.right) / Math.max(1, bars.length);
+  const barW = Math.max(2, Math.min(24, slot - 6));
+  const every = Math.max(1, Math.ceil((bars.length * 44) / Math.max(1, width - M.left - M.right)));
+  const h = hover === null ? null : stacks[hover];
+
+  return (
+    <Frame
+      frameRef={ref}
+      width={width}
+      height={height}
+      label={label}
+      tooltip={
+        !h
+          ? null
+          : {
+              x: M.left + slot * hover! + slot / 2,
+              y: y(h.total),
+              content: (
+                <div className="flex flex-col gap-0.5">
+                  <div className="mb-1 text-xs text-muted-foreground">{h.label}</div>
+                  <TipRow value={valueFormat(h.total)} label={h.note ?? "total"} />
+                  {series.length > 1 &&
+                    h.segments.toReversed().map((s) => <TipRow key={s.key} value={valueFormat(s.value)} label={s.label} swatch={s.swatch} />)}
+                </div>
+              ),
+            }
+      }
+    >
+      <Gridlines ticks={niceTicks(0, top, 4)} y={y} width={width} format={yFormat} />
+      {stacks.map((stack, i) => {
+        const cx = M.left + slot * i + slot / 2;
+        return (
+          <g
+            key={stack.label}
+            tabIndex={0}
+            className="outline-none"
+            onPointerEnter={() => setHover(i)}
+            onPointerLeave={() => setHover(null)}
+            onFocus={() => setHover(i)}
+            onBlur={() => setHover(null)}
+            aria-label={[`${stack.label}: ${valueFormat(stack.total)}`, ...stack.segments.map((s) => `${s.label} ${valueFormat(s.value)}`)].join(", ")}
+          >
+            <rect x={cx - slot / 2} y={M.top} width={slot} height={y(0) - M.top} fill="transparent" />
+            <g className={cn("transition-opacity", hover !== null && hover !== i && "opacity-60")}>
+              {stack.segments.map((s, j) => {
+                const yTop = y(s.to);
+                // A 2px gap below every segment but the first, unless it's too thin to spare it.
+                const yBase = j > 0 && y(s.from) - yTop > 3 ? y(s.from) - 2 : y(s.from);
+                return j === stack.segments.length - 1 ? (
+                  <path key={s.key} d={roundedColumn(cx, barW, yTop, yBase)} className={s.fill} />
+                ) : (
+                  <rect key={s.key} x={cx - barW / 2} y={yTop} width={barW} height={yBase - yTop} className={s.fill} />
+                );
+              })}
+            </g>
+            {i % every === 0 && (
+              <text x={cx} y={height - M.bottom + 18} textAnchor="middle" className="fill-muted-foreground">
+                {stack.label}
               </text>
             )}
           </g>

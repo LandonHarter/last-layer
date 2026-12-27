@@ -2,7 +2,7 @@
 
 import type { Face } from "./cube";
 import { isTimerPuzzle, type TimerPuzzle } from "./scramble";
-import { EVENTS, isTimerEvent, multiCounts, resultValue, type ResultUnit, type TimerEvent } from "./events";
+import { EVENTS, eventName, isTimerEvent, multiCounts, resultValue, type ResultUnit, type TimerEvent } from "./events";
 import { cleanSlow, type SlowSettings } from "./slow";
 import { createStore } from "./store";
 
@@ -23,7 +23,7 @@ export type Solve = {
   oll?: string;
   /** PLL case you solved it with, like `pll-t`. Optional. */
   pll?: string;
-  /** Counted toward that day's daily average of this many solves (see `daily.ts`). */
+  /** Old daily averages, before the Daily session: counted toward that day's average of this many. Read, never written. */
   daily?: number;
   /** Smart cube solves: every turn with its time from the start, encoded by `encodeMoves` (`smartcube/moves.ts`). */
   moves?: string;
@@ -49,6 +49,8 @@ export type Session = {
   event?: TimerEvent;
   /** A slow practice session: its metronome and pause settings (see `slow.ts`). */
   slow?: SlowSettings;
+  /** The Daily session of its event: the Timer shows only today's solves (see `daily.ts`). */
+  daily?: true;
 };
 
 export const sessionEvent = (s: Session | undefined): TimerEvent => (isTimerEvent(s?.event) ? s.event : isTimerPuzzle(s?.puzzle) ? s.puzzle : "3x3");
@@ -143,12 +145,6 @@ export function setSolveCase(id: string, step: SolveStep, caseId: string | undef
   timerStore.update((d) => ({ ...d, solves: d.solves.map((s) => (s.id === id ? { ...s, [step]: caseId } : s)) }));
 }
 
-/** Tag solves as part of a daily average, or untag them with undefined. */
-export function setSolvesDaily(ids: string[], size: number | undefined) {
-  const set = new Set(ids);
-  timerStore.update((d) => ({ ...d, solves: d.solves.map((s) => (set.has(s.id) ? { ...s, daily: size } : s)) }));
-}
-
 export function deleteSolve(id: string) {
   timerStore.update((d) => ({ ...d, solves: d.solves.filter((s) => s.id !== id) }));
 }
@@ -160,6 +156,28 @@ export function restoreSolve(solve: Solve) {
 
 export function setCurrentSession(id: string) {
   timerStore.update((d) => ({ ...d, current: id }));
+}
+
+/** An event's Daily session. The id is fixed, so two devices that both start one end up with the same one. */
+const dailySession = (event: TimerEvent): Session => ({ id: `daily-${event}`, name: `Daily ${eventName(event)}`, puzzle: EVENTS[event].puzzle, event, daily: true });
+
+/** Switch to Daily: the given event's, or the one you last did (at first, the event you're on). Makes its session if it's new. */
+export function openDaily(event?: TimerEvent) {
+  timerStore.update((d) => {
+    const byId = new Map(d.sessions.map((s) => [s.id, s]));
+    const lastDone = d.solves.findLast((s) => byId.get(s.session)?.daily);
+    const session = dailySession(event ?? sessionEvent(byId.get(lastDone?.session ?? d.current)));
+    return { ...d, sessions: byId.has(session.id) ? d.sessions : [...d.sessions, session], current: session.id };
+  });
+}
+
+/** Every solve that counts for an event's Daily: its Daily session, plus old daily averages in any session of the event. */
+export function dailySolves({ solves, sessions }: Pick<TimerData, "solves" | "sessions">, event: TimerEvent): Solve[] {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  return solves.filter((s) => {
+    const session = byId.get(s.session);
+    return (s.daily || session?.daily) && sessionEvent(session) === event;
+  });
 }
 
 /** Save a solve into a given session rather than the current one. */
@@ -198,18 +216,18 @@ export function setSessionEvent(id: string, event: TimerEvent) {
 }
 
 /**
- * Removes a session and its solves. Removing the last one leaves a fresh,
- * empty session in its place; its id is returned so undo can drop it again.
+ * Removes a session and its solves. Removing the last one (Daily aside) leaves
+ * a fresh, empty session in its place; its id is returned so undo can drop it again.
  */
 export function deleteSession(id: string): string | null {
   let standIn: string | null = null;
   timerStore.update((d) => {
     let sessions = d.sessions.filter((s) => s.id !== id);
-    if (!sessions.length) {
+    if (sessions.every((s) => s.daily)) {
       standIn = newId();
-      sessions = [{ id: standIn, name: MAIN.name, puzzle: "3x3" }];
+      sessions = [{ id: standIn, name: MAIN.name, puzzle: "3x3" }, ...sessions];
     }
-    return { solves: d.solves.filter((s) => s.session !== id), sessions, current: d.current === id ? sessions[0].id : d.current };
+    return { solves: d.solves.filter((s) => s.session !== id), sessions, current: d.current === id ? sessions.find((s) => !s.daily)!.id : d.current };
   });
   return standIn;
 }

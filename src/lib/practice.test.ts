@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { dayStart } from "./daily";
-import { formatDuration, GAP_MS, practiceDays, practiceStretches, practiceSummary } from "./practice";
+import { formatDuration, GAP_MS, practiceDays, practiceGroups, practiceStretches, practiceSummary } from "./practice";
 
 const MIN = 60000;
 const base = dayStart("2026-10-22") + 12 * 3600000;
@@ -60,6 +60,37 @@ describe("days", () => {
     expect(sum.onClock).toBe(1);
     // A day not over yet doesn't break the streak.
     expect(practiceSummary(days, stretches, base + day).streak).toBe(3);
+  });
+});
+
+describe("groups", () => {
+  const tagged = (at: number, key: string, ms = 10000) => ({ ...solve(at, ms), key });
+
+  test("each solve owns the time since the one before, and parts add up to the stretch", () => {
+    const [s, ...rest] = practiceStretches([tagged(base, "a"), tagged(base + MIN, "a"), tagged(base + 3 * MIN, "b"), tagged(base + 4 * MIN, "a")], (x) => x.key);
+    expect(rest).toHaveLength(0);
+    expect(s.parts).toEqual([
+      { key: "a", start: base - 10000, end: base + MIN },
+      { key: "b", start: base + MIN, end: base + 3 * MIN },
+      { key: "a", start: base + 3 * MIN, end: base + 4 * MIN },
+    ]);
+    expect(practiceDays([s])[0].byKey).toEqual({ a: 2 * MIN + 10000, b: 2 * MIN });
+  });
+
+  test("a group's time over midnight goes to both days", () => {
+    const midnight = dayStart("2026-10-23");
+    const days = practiceDays(practiceStretches([tagged(midnight - 2 * MIN, "a"), tagged(midnight + 2 * MIN, "b")], (x) => x.key));
+    expect(days.map((d) => d.byKey)).toEqual([{ a: 10000, b: 2 * MIN }, { b: 2 * MIN }]);
+    for (const d of days) expect(Object.values(d.byKey).reduce((t, v) => t + v, 0)).toBe(d.ms);
+  });
+
+  test("totals per group, most time first", () => {
+    const day = 86400000;
+    const solves = [tagged(base, "a", MIN), tagged(base - 10 * day, "b", 2 * MIN), tagged(base - 40 * day, "b", 3 * MIN)];
+    expect(practiceGroups(practiceDays(practiceStretches(solves, (x) => x.key)), base)).toEqual([
+      { key: "b", total: 5 * MIN, week: 0, month: 2 * MIN },
+      { key: "a", total: MIN, week: MIN, month: MIN },
+    ]);
   });
 });
 

@@ -189,7 +189,7 @@ export type ClipFilters = {
   cross?: Face;
   /** Smart cube solves (they have turns and splits). */
   smart?: YesNo;
-  /** Counted toward a daily average. */
+  /** Done in the Daily session, or counted toward an old daily average. */
   daily?: YesNo;
   /** Had inspection. */
   inspected?: YesNo;
@@ -225,7 +225,7 @@ export function filterClips(entries: ClipEntry[], f: ClipFilters, caseName: (id:
     if (!caseMatches(f.oll, e.oll) || !caseMatches(f.pll, e.pll)) return false;
     if (f.penalties?.length && !f.penalties.includes(e.solve.penalty)) return false;
     if (f.cross && splitsOf(e.solve)?.cross !== f.cross) return false;
-    if (!yesNo(f.smart, !!e.solve.moves) || !yesNo(f.daily, !!e.solve.daily) || !yesNo(f.inspected, e.solve.inspectionMs !== undefined)) return false;
+    if (!yesNo(f.smart, !!e.solve.moves) || !yesNo(f.daily, !!(e.solve.daily || e.session?.daily)) || !yesNo(f.inspected, e.solve.inspectionMs !== undefined)) return false;
     if (f.format && !e.mime.endsWith(f.format)) return false;
     for (const { m, r } of ranges) {
       const v = m.value(e);

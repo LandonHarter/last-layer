@@ -2,6 +2,7 @@
 
 import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, ConversionCanceledError, Input, Mp4OutputFormat, Output, QUALITY_HIGH, UrlSource, WebMOutputFormat, canEncodeVideo, type VideoSample } from "mediabunny";
 import { formatSolve, type Solve } from "../solves";
+import { isBlackFrame, sampleTimes } from "./black";
 import { clipFileName, trimWindow } from "./library";
 import { buildTimeline, clockAt, type ClockFace, type SegmentKind } from "./timeline";
 
@@ -228,6 +229,28 @@ function wrap(ctx: OffscreenCanvasRenderingContext2D, text: string, max: number)
 
 // ---------------------------------------------------------------------------
 // Still pictures
+
+/** Whether a clip is black all the way through (the camera was covered). False when it can't be read, so a clip is never lost to this check. */
+export async function isBlackClip(blob: Blob, durationMs: number): Promise<boolean> {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) return false;
+    const sink = new CanvasSink(track, { width: 64, height: 36, fit: "fill" });
+    let seen = 0;
+    for await (const frame of sink.canvasesAtTimestamps(sampleTimes(durationMs))) {
+      if (!frame) continue;
+      const ctx = frame.canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+      if (!ctx || !isBlackFrame(ctx.getImageData(0, 0, 64, 36).data)) return false;
+      seen++;
+    }
+    return seen > 0;
+  } catch {
+    return false;
+  } finally {
+    input.dispose();
+  }
+}
 
 /** A JPEG of the clip at `atMs` (the clock stop, where the cube is solved), 480 px wide. */
 export async function posterFrom(from: string | Blob, atMs: number): Promise<Blob | null> {

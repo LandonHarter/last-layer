@@ -23,7 +23,7 @@ const HOUR = 60 * 60 * 1000;
 function saveToTimer(a: Attempt) {
   const data = getTimerData();
   const sessions = data.sessions.filter((s) => sessionEvent(s) === "3x3-fm");
-  let session = sessions.find((s) => s.id === data.current) ?? sessions[0];
+  let session = sessions.find((s) => s.id === data.current) ?? sessions.find((s) => !s.daily);
   if (!session) {
     session = addSession("Fewest moves", "3x3-fm");
     // Starting a session switches the Timer to it; leave the Timer where it was.
